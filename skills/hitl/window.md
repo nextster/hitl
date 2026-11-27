@@ -93,6 +93,7 @@ Write the items so that they fit this. Every answer is a digit, by the answer's 
 
 It comes as item numbers by answer, the choices and the comments. Exit code 0 is a verdict whatever the answers; 2 means the check was dropped and nothing was looked at.
 
+- **Read the whole comment, even after the check closes.** «Понятно» closes the check. If the comment says «Понятно. А сколько доставка?», answer the new question in HITL first, then let the person know in chat.
 - **Every item answered yes and ended with «Готово»** is the OK for what was asked, and the verdict says so. A plan: do it. A question: go on with the choice and write it into the card in the person's words. A result: use the approval for the reviewed change.
 - **«Нет», «не ок», «не работает»:** fix what the comment says and queue a new check for those items. A comment you cannot act on is a question about that item, a shorter one.
 - **«Не понял»,** and «не понятно» to an explanation: the item was not understood, and that is not a «нет». Say it again as a new check, another way and shorter: what the thing is for the person, no word they did not say, an example or a picture; the comment says what was unclear. The other answers of the check stand: do not ask them again. A check with a «не понял» is not the OK for what it asked as a whole.
