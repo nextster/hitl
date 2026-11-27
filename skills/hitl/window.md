@@ -87,13 +87,14 @@ Write the items so that they fit this. Every answer is a digit, by the answer's 
 - Never ask for a secret itself. The person sets it where it lives; a password, a key or a token never passes through the window, a comment or a chat.
 - «Сделал» is the person's word, not proof. Check with your own tool that it took effect before going on.
 - Where you can watch for it yourself, keep watching, every few seconds for up to five minutes. When you see it done before the answer, take your item back with `hitl drop`, so that there is nothing to press.
+- If access to an existing sign-in is waiting on a system permission prompt, keep watching that prompt within the same time limit before considering a new sign-in.
 - «Не сделаю»: read the comment, find another way or leave that part, and say so in the card. «Позже»: go on with what does not need it and queue it again when it is the only thing left.
 
 ## The verdict
 
 It comes as item numbers by answer, the choices and the comments. Exit code 0 is a verdict whatever the answers; 2 means the check was dropped and nothing was looked at.
 
-- **Read the whole comment, even after the check closes.** «Понятно» closes the check. If the comment says «Понятно. А сколько доставка?», answer the new question in HITL first, then let the person know in chat.
+- **Read the whole comment, even after «Понятно» and «Готово».** Act on any new request in the comment. For «Понятно. А сколько доставка?» answer the new question with `hitl check --kind explain --after <original check ID>` and keep the original item number. Use the same route when T3 or Codex delivers the comment in chat. If the person asks for a different destination, use it.
 - **Every item answered yes and ended with «Готово»** is the OK for what was asked, and the verdict says so. A plan: do it. A question: go on with the choice and write it into the card in the person's words. A result: use the approval for the reviewed change.
 - **«Нет», «не ок», «не работает»:** fix what the comment says and queue a new check for those items. A comment you cannot act on is a question about that item, a shorter one.
 - **«Не понял»,** and «не понятно» to an explanation: the item was not understood, and that is not a «нет». Say it again as a new check, another way and shorter: what the thing is for the person, no word they did not say, an example or a picture; the comment says what was unclear. The other answers of the check stand: do not ask them again. A check with a «не понял» is not the OK for what it asked as a whole.

@@ -779,7 +779,7 @@ pub fn waiter_receipt(record: &Value, verdict: &Value) -> Option<Value> {
     None
 }
 
-/// The message a chat is handed: his verdict, compact, a line that says it is a delivery and no new request, and the
+/// The message a chat is handed: a compact verdict, guidance for its delivery and comments, and the
 /// line that names the check. A check on the phone is said in the phone's words: tell.py took a record with a
 /// "phone" for one; a record with only a "verdict" is one too, and is said so here, since the window's words would
 /// leave out every item of the phone's verdict.
@@ -801,9 +801,10 @@ fn composed(begins: &str, record: &Value, body: &str, marker: &str) -> String {
     if lines.last().map(String::as_str) == Some(marker) {
         lines.pop();
     }
-    let helper = if truthy(record.get("helper")) { "; проверка помощника этого чата" } else { "" };
+    let helper = if truthy(record.get("helper")) { " (проверка помощника этого чата)" } else { "" };
     let tool = common::tool();
-    lines.push(format!("Служебно: автодоставка {tool}{helper}, не новая просьба. Уже обработанный итог не исполнять снова; wait и доставку не дублировать."));
+    lines.push(format!("Служебно: автодоставка {tool}{helper}. Прочитай комментарии целиком. На новые вопросы в комментариях ответь в HITL. \
+                        Обработанный итог повторно не исполняй. Не дублируй wait и доставку."));
     lines.push(marker.to_string());
     format!("{begins}. {}", lines.join("\n"))
 }
@@ -2151,7 +2152,7 @@ exit "${T3_TEST_STATUS:-0}"
             assert_eq!(calls[0][..3], ["queue", "--thread", "t1"]);
             let message = &calls[0][3];
             assert!(message.starts_with("--message=Ответ из окна проверок hitl."), "{message}");
-            for part in ["«Вход для плагина»", "1028-101010-001-финансы", "не новая просьба", "1 нет", "кстати у меня райф не подрубается поищи в чём дело"] {
+            for part in ["«Вход для плагина»", "1028-101010-001-финансы", "Прочитай комментарии целиком", "1 нет", "кстати у меня райф не подрубается поищи в чём дело"] {
                 assert!(message.contains(part), "{part}: {message}");
             }
             assert!(!record_file("1028-101010-001-финансы").exists());
@@ -2938,16 +2939,28 @@ exit "${T3_TEST_STATUS:-0}"
             assert_eq!(message(&json!({"id": "1016-012348-663-Автовход"}), &verdict),
                        "Ответ из окна проверок hitl. «Что произошло с просьбой пнуть Adopt»\n1 понятно\n2 понятно\n\
                         Завершено Проверяющим: в окне на Маке · Готово.\n\
-                        Служебно: автодоставка hitl, не новая просьба. Уже обработанный итог не исполнять снова; wait и доставку не дублировать.\n\
+                        Служебно: автодоставка hitl. Прочитай комментарии целиком. На новые вопросы в комментариях ответь в HITL. \
+                        Обработанный итог повторно не исполняй. Не дублируй wait и доставку.\n\
                         Номер проверки: 1016-012348-663-Автовход.");
             let phone = with(&verdict, vec![("endedOn", json!("phone"))]);
             let said = message(&json!({"id": "1016-012348-663-Автовход", "helper": true}), &phone);
             assert!(said.contains("проверка помощника этого чата") && said.contains("в приложении «Конвейер» на телефоне · Готово"), "{said}");
             assert_eq!(said.matches("Номер проверки:").count(), 1);
             assert_eq!(split_lines("a\r\nb\rc\u{2028}d\n"), ["a", "b", "c", "d"]);
-            assert_eq!(compose(&json!({}), "x\nМарка", "Марка"), "Ответ из окна проверок hitl. x\nСлужебно: автодоставка hitl, не новая просьба. \
-                                                                   Уже обработанный итог не исполнять снова; wait и доставку не дублировать.\nМарка");
+            assert_eq!(compose(&json!({}), "x\nМарка", "Марка"), "Ответ из окна проверок hitl. x\nСлужебно: автодоставка hitl. \
+                                                                   Прочитай комментарии целиком. На новые вопросы в комментариях ответь в HITL. \
+                                                                   Обработанный итог повторно не исполняй. Не дублируй wait и доставку.\nМарка");
         });
+    }
+
+    #[test]
+    fn completed_explanation_can_carry_a_new_question() {
+        let verdict = json!({"id": "delivery", "title": "Цены", "kind": "explain", "how": "done",
+            "results": [{"label": "3", "state": "ok", "note": "Понятно. А сколько доставка?"}]});
+        let text = message(&json!({"id": "delivery"}), &verdict);
+        assert!(text.contains("3 понятно. «Понятно. А сколько доставка?»"), "{text}");
+        assert!(text.contains("На новые вопросы в комментариях ответь в HITL."), "{text}");
+        assert!(text.ends_with("Номер проверки: delivery."), "{text}");
     }
 
     // ---- A check on the phone
@@ -3041,7 +3054,8 @@ exit "${T3_TEST_STATUS:-0}"
             assert_eq!(calls.len(), 1);
             assert_eq!(calls[0][..3], ["queue", "--thread", "t1"]);
             assert_eq!(calls[0][3], "--message=Ответ с телефона по проверке hitl. «Бары внизу»\n1 ok. «Сработало»\n2 problem\nс телефона, compact=true\n\
-                                     Служебно: автодоставка hitl, не новая просьба. Уже обработанный итог не исполнять снова; wait и доставку не дублировать.\n\
+                                     Служебно: автодоставка hitl. Прочитай комментарии целиком. На новые вопросы в комментариях ответь в HITL. \
+                                     Обработанный итог повторно не исполняй. Не дублируй wait и доставку.\n\
                                      Номер проверки: p-codex.");
             assert!(!record_file("p-codex").exists());
             assert_eq!(run("p-codex"), 0);

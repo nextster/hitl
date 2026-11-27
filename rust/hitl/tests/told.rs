@@ -119,7 +119,7 @@ fn a_check_of_a_codex_chat_does_not_wait_and_its_verdict_comes_as_a_message() {
     assert_eq!(calls[0][..3], ["queue", "--thread", "t1"]);
     let message = &calls[0][3];
     assert!(message.starts_with("--message=Ответ из окна проверок hitl."), "{message}");
-    for part in ["«Вход для плагина»", ticket.as_str(), "не новая просьба", "1 нет", "кстати у меня райф не подрубается поищи в чём дело"] {
+    for part in ["«Вход для плагина»", ticket.as_str(), "Прочитай комментарии целиком", "1 нет", "кстати у меня райф не подрубается поищи в чём дело"] {
         contains(message, part);
     }
     assert!(!world.record_file(&ticket).exists());

@@ -528,6 +528,14 @@ fn an_item_asked_again_brings_his_last_answer_along() {
     let id = world.check(&["--kind", "plan", "--title", "План", "--check", "1. Шаг", "--no-wait"]).id();
     world.finish(&id, &[Some("ok")]);
     lacks(&world.run(&["wait", &id]).out, "--after");
+
+    let id = world.check(&["--kind", "explain", "--title", "Цены", "--check", "3. Цена магазина", "--no-wait"]).id();
+    let note = "Понятно. А сколько доставка?";
+    world.finish_as(&id, &[Some("ok")], Answers { notes: &[("3", note)], ..Default::default() });
+    let reply = world.check(&["--kind", "explain", "--title", "Доставка", "--after", &id, "--check", "3. Доставка стоит 10 $", "--no-wait"]);
+    assert_eq!(reply.code, 75, "{}", reply.err);
+    let before = &world.ticket(&reply.id())["items"][0]["before"];
+    assert_eq!(before, &json!({"at": 2.0, "answer": "понятно", "note": note, "text": "Цена магазина"}));
 }
 
 #[test]
