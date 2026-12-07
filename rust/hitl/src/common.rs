@@ -625,6 +625,38 @@ pub(crate) fn t3_title(thread: &str, base: Option<&str>) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
+/// Maps a T3 Code provider identifier to its display name.
+fn t3_provider_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "" => String::new(),
+        "antigravity" => "Antigravity".into(),
+        "claudeagent" | "claude" | "claude-code" | "claudecode" => "Claude".into(),
+        "codex" => "Codex".into(),
+        "opencode" => "OpenCode".into(),
+        _ if trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => {
+            let mut chars = trimmed.chars();
+            match chars.next() {
+                Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+                None => String::new(),
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// The provider running inside a T3 thread, read from T3's orchestration projection when env vars do not name it.
+pub(crate) fn t3_provider(thread: &str, base: Option<&str>) -> Option<String> {
+    let base = base.filter(|path| !path.is_empty()).map(PathBuf::from).unwrap_or_else(|| user_home().join(".t3"));
+    let connection = read_only(&base.join("userdata/statev2.sqlite"), 0.1).ok()?;
+    let raw: String = connection.query_row(
+        "select default_provider from orchestration_v2_projection_threads where thread_id = ? and deleted_at is null",
+        [thread], |row| row.get(0),
+    ).ok()?;
+    let name = t3_provider_name(&raw);
+    (!name.is_empty()).then_some(name)
+}
+
 /// The title of the chat of OpenCode this process runs in, or "".
 pub fn opencode_title(environment: &Env) -> String {
     let mut chat = environment.get("OPENCODE_SESSION_ID").cloned().unwrap_or_default();
@@ -711,11 +743,12 @@ pub fn chat_title(environment: &Env) -> String {
     opencode_title(environment)
 }
 
-/// Which app owns the chat that issued the check.
-pub fn agent(environment: &Env) -> String {
+/// The underlying coding agent detected from environment variables, regardless of a host app such as T3 Code.
+fn provider_from_env(environment: &Env) -> String {
     let set = |name: &str| environment.get(name).is_some_and(|value| !value.is_empty());
-    if set("T3CODE_THREAD_ID") {
-        return "T3 Code".into();
+    if ["ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID", "ANTIGRAVITY_APP_DATA_DIR"]
+        .iter().any(|name| set(name)) {
+        return "Antigravity".into();
     }
     if ["CLAUDE_CODE_HOST_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"].iter().any(|name| set(name)) {
         return "Claude".into();
@@ -727,6 +760,67 @@ pub fn agent(environment: &Env) -> String {
         return "OpenCode".into();
     }
     String::new()
+}
+
+/// Which app owns the chat that issued the check.
+pub fn agent(environment: &Env) -> String {
+    let set = |name: &str| environment.get(name).is_some_and(|value| !value.is_empty());
+    if set("T3CODE_THREAD_ID") {
+        return "T3 Code".into();
+    }
+    provider_from_env(environment)
+}
+
+/// Which agent provider runs inside a host app (e.g. Antigravity, Claude or Codex inside T3 Code), or "".
+pub fn provider(environment: &Env) -> String {
+    let Some(thread) = environment.get("T3CODE_THREAD_ID").filter(|id| !id.is_empty()) else {
+        return String::new();
+    };
+    let from_env = provider_from_env(environment);
+    if !from_env.is_empty() {
+        return from_env;
+    }
+    t3_provider(thread, environment.get("T3CODE_HOME").map(String::as_str)).unwrap_or_default()
+}
+
+/// Terminal emulators whose bundle IDs should not stand in for an agent app icon.
+const TERMINAL_BUNDLES: &[&str] = &[
+    "com.apple.Terminal",
+    "com.googlecode.iterm2",
+    "com.mitchellh.ghostty",
+    "com.github.wez.wezterm",
+    "net.kovidgoyal.kitty",
+    "org.alacritty",
+    "io.alacritty",
+    "dev.warp.Warp-Stable",
+    "dev.warp.Warp",
+    "co.zeit.hyper",
+    "com.raphaelamorim.rio",
+    "com.panic.Prompt",
+    "com.tabby",
+];
+
+/// Whether a text is a safe macOS bundle identifier (usable with NSWorkspace and as an icon filename).
+pub fn safe_bundle_id(bundle: &str) -> bool {
+    let trimmed = bundle.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && trimmed.contains('.')
+        && !trimmed.starts_with('.')
+        && !trimmed.ends_with('.')
+        && !trimmed.contains("..")
+        && trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// The macOS bundle identifier of the GUI app that spawned this command (`__CFBundleIdentifier`), ignoring
+/// generic terminal emulators. Lets the window resolve icons automatically for new Mac apps.
+pub fn app_bundle(environment: &Env) -> String {
+    let Some(raw) = environment.get("__CFBundleIdentifier") else { return String::new() };
+    let trimmed = raw.trim();
+    if !safe_bundle_id(trimmed) || TERMINAL_BUNDLES.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+        return String::new();
+    }
+    trimmed.to_string()
 }
 
 /// The first characters of a chat title that tell it from the others: what stands before " · ", or the first
@@ -918,5 +1012,56 @@ mod tests {
         assert_eq!(chat_prefix("r/47 · Бары внизу", 16), "r/47");
         assert_eq!(chat_prefix("Вынести hitl для команды", 16), "Вынести hitl для");
         assert_eq!(squeeze("  a \n b "), "a b");
+    }
+
+    #[test]
+    fn agent_provider_and_app_bundle_detect_antigravity_t3_and_auto_bundles() {
+        // Standalone Antigravity
+        let mut env = Env::from([("ANTIGRAVITY_AGENT".into(), "1".into())]);
+        assert_eq!(agent(&env), "Antigravity");
+        assert_eq!(provider(&env), "");
+
+        // Antigravity inside T3 Code (even with CLAUDE_AGENT_SDK_VERSION set)
+        env.insert("T3CODE_THREAD_ID".into(), "thread-1".into());
+        env.insert("CLAUDE_AGENT_SDK_VERSION".into(), "0.3.321".into());
+        env.insert("__CFBundleIdentifier".into(), "com.t3tools.t3code".into());
+        assert_eq!(agent(&env), "T3 Code");
+        assert_eq!(provider(&env), "Antigravity");
+        assert_eq!(app_bundle(&env), "com.t3tools.t3code");
+
+        // Claude and Codex inside T3 Code
+        let t3_claude = Env::from([("T3CODE_THREAD_ID".into(), "t1".into()), ("CLAUDECODE".into(), "1".into())]);
+        assert_eq!((agent(&t3_claude).as_str(), provider(&t3_claude).as_str()), ("T3 Code", "Claude"));
+        let t3_codex = Env::from([("T3CODE_THREAD_ID".into(), "t1".into()), ("CODEX_THREAD_ID".into(), "c1".into())]);
+        assert_eq!((agent(&t3_codex).as_str(), provider(&t3_codex).as_str()), ("T3 Code", "Codex"));
+
+        // T3 provider fallback from statev2.sqlite when provider env vars are absent
+        let root = std::env::temp_dir().join(format!("hitl-t3-provider-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("userdata")).unwrap();
+        let db = rusqlite::Connection::open(root.join("userdata/statev2.sqlite")).unwrap();
+        db.execute_batch(
+            "create table orchestration_v2_projection_threads (thread_id text primary key, title text, default_provider text, deleted_at text);
+             insert into orchestration_v2_projection_threads values ('t-agy', 'Test', 'antigravity', null);
+             insert into orchestration_v2_projection_threads values ('t-claude', 'Test', 'claudeAgent', null);
+             insert into orchestration_v2_projection_threads values ('t-codex', 'Test', 'codex', null);"
+        ).unwrap();
+        drop(db);
+        for (thread, expected) in [("t-agy", "Antigravity"), ("t-claude", "Claude"), ("t-codex", "Codex")] {
+            let db_env = Env::from([
+                ("T3CODE_THREAD_ID".into(), thread.into()),
+                ("T3CODE_HOME".into(), root.display().to_string()),
+            ]);
+            assert_eq!(provider(&db_env), expected);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Auto bundle discovery: keeps GUI app bundles, ignores terminal emulators and hostile values
+        let gui = Env::from([("__CFBundleIdentifier".into(), "com.google.antigravity".into())]);
+        assert_eq!(app_bundle(&gui), "com.google.antigravity");
+        let term = Env::from([("__CFBundleIdentifier".into(), "com.mitchellh.ghostty".into())]);
+        assert_eq!(app_bundle(&term), "");
+        let hostile = Env::from([("__CFBundleIdentifier".into(), "../../etc/passwd".into())]);
+        assert_eq!(app_bundle(&hostile), "");
     }
 }

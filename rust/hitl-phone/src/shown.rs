@@ -226,16 +226,37 @@ pub fn shown_at(raw: &Value, interval: u64) -> Value {
     // имени проекта только символом»). The phone has no way to this Mac's apps: the window keeps the icon of each as
     // a file, and the phone asks for it as for an item's picture. No file, and the app is said by its name.
     let agent = py::or(ticket.get("agent"), json!(""));
-    let icon = agent.as_str().filter(|name| *name == "T3 Code" || (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())))
-        .map(|name| word::remote_folder().join("icons").join(format!("{name}.png")));
-    let app_icon = icon.filter(|icon| is_file(icon)).map(|icon| icon.display().to_string()).unwrap_or_default();
+    let provider = py::or(ticket.get("provider"), json!(""));
+    let app_bundle = py::or(ticket.get("appBundle"), json!(""));
+    let safe_name = |name: &str| name == "T3 Code" || (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric()));
+    let icons_dir = word::remote_folder().join("icons");
+    let mut candidates = Vec::new();
+    if let (Some(a), Some(p)) = (agent.as_str().filter(|n| safe_name(n)), provider.as_str().filter(|n| safe_name(n))) {
+        if a != p {
+            candidates.push(icons_dir.join(format!("{a}+{p}.png")));
+        }
+    }
+    if let Some(a) = agent.as_str().filter(|n| safe_name(n)) {
+        candidates.push(icons_dir.join(format!("{a}.png")));
+    }
+    if let Some(b) = app_bundle.as_str().filter(|b| hitl::common::safe_bundle_id(b)) {
+        candidates.push(icons_dir.join(format!("{b}.png")));
+    }
+    let app_icon = candidates.into_iter().find(|icon| is_file(icon)).map(|icon| icon.display().to_string()).unwrap_or_default();
     let mut one = Map::new();
     one.insert("id".into(), ticket.get("id").cloned().unwrap_or(Value::Null));
     one.insert("onPhone".into(), json!(ticket.get("screen").and_then(Value::as_str) == Some("iphone")));
     one.insert("device".into(), ticket.get("device").cloned().unwrap_or(Value::Null));
     one.insert("tag".into(), py::or(ticket.get("tag"), json!("")));
     one.insert("chat".into(), py::or(ticket.get("chat"), json!("")));
-    one.insert("agent".into(), agent);
+    let shown_agent = if agent.as_str().is_some_and(|a| !a.is_empty()) {
+        agent
+    } else if !app_icon.is_empty() {
+        app_bundle
+    } else {
+        json!("")
+    };
+    one.insert("agent".into(), shown_agent);
     one.insert("appIcon".into(), json!(app_icon));
     // Which of his projects the check is about: first on the phone too («на телефоне хотелось бы тот же функционал»).
     one.insert("projectName".into(), py::or(ticket.get("projectName"), json!("")));

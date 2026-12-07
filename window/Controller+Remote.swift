@@ -64,7 +64,9 @@ struct RemoteWord: Codable {
 extension Controller {
     /// Says what is on the window now, when that has changed since it was last said.
     func tellRemote() {
-        for ticket in tickets { AppMark.keep(ticket.agent ?? "", in: remoteIcons) }
+        for ticket in tickets {
+            AppMark.keep(agent: ticket.agent ?? "", provider: ticket.provider ?? "", bundle: ticket.appBundle ?? "", in: remoteIcons)
+        }
         var state = RemoteState(seq: 0, pid: getpid(), active: active?.id, index: index, marks: active == nil ? [] : marks,
                                 order: tickets.map(\.id),
                                 // The check on the window has its answers above; one he only looked into has none to count.

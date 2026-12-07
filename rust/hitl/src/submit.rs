@@ -1374,6 +1374,14 @@ pub fn submit(parsed: Value) -> Value {
     ticket.insert("card".into(), card_of(&tag).unwrap_or(Value::Null));
     // Where the check comes from, for when the chat's name does not say or there is none.
     ticket.insert("agent".into(), json!(common::agent(&environment)));
+    let provider = common::provider(&environment);
+    if !provider.is_empty() {
+        ticket.insert("provider".into(), json!(provider));
+    }
+    let bundle = common::app_bundle(&environment);
+    if !bundle.is_empty() {
+        ticket.insert("appBundle".into(), json!(bundle));
+    }
     // The ids the chat's app gave the command: the app counts by them what waits from each chat.
     ticket.insert("chatIds".into(), json!(tell::chat_ids(&environment)));
     if let Some(base) = environment.get("T3CODE_HOME").filter(|path| !path.is_empty()) {

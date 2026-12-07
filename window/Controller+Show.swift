@@ -310,7 +310,7 @@ extension Controller {
         // the folder it works in.
         let folder = [ticket.cwd, ticket.project].compactMap { $0 }.first { !$0.isEmpty } ?? ""
         refreshNameHeader(ticket)
-        app.agent = ticket.agent ?? ""
+        app.show(agent: ticket.agent ?? "", provider: ticket.provider ?? "", bundle: ticket.appBundle ?? "")
         project.text = ticket.projectName ?? ""
         origin.come(from: (folder as NSString).abbreviatingWithTildeInPath, branch: ticket.branch ?? "")
         kindLabel.text = ticket.isOnPhone ? "на телефоне" + (ticket.device.map { " " + $0 } ?? "") : item.kindTitle ?? ticket.kindTitle ?? ""

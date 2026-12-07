@@ -50,7 +50,8 @@ fn actor() -> &'static str {
         Some("user") => "user",
         Some("automation") => "automation",
         Some("model") => "model",
-        _ if ["T3CODE_THREAD_ID", "CODEX_THREAD_ID", "CLAUDECODE", "OPENCODE"].iter().any(|key| var(key).is_some_and(|v| !v.is_empty())) => "model",
+        _ if ["T3CODE_THREAD_ID", "CODEX_THREAD_ID", "CLAUDECODE", "OPENCODE", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"]
+            .iter().any(|key| var(key).is_some_and(|v| !v.is_empty())) => "model",
         _ => "user",
     }
 }

@@ -676,6 +676,66 @@ fn a_chat_has_its_icon_and_a_button_that_runs_what_the_setting_says() {
 }
 
 #[test]
+fn t3_shows_provider_badge_and_standalone_antigravity_or_bundle_icon() {
+    let case = Case::new("t3-provider-badge");
+    let folder = case.root.join("repo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder_text = folder.display().to_string();
+    std::fs::create_dir_all(case.home.join("queue")).unwrap();
+    let t3_ticket = json!({
+        "id": "t3-agy", "agent": "T3 Code", "provider": "Antigravity", "appBundle": "com.t3tools.t3code",
+        "chat": "Добавить иконку Antigravity", "cwd": folder_text, "project": folder_text, "createdAt": 1,
+        "tag": "hitl", "title": "Иконка T3 + Antigravity", "screen": "mac", "kind": "result",
+        "answers": ["ок", "не ок", "пропустить"], "projectName": "hitl", "commit": "frozen-commit",
+        "items": [{"label": "1", "text": "Иконка T3 с бейджем Antigravity в уголке"}]
+    });
+    let standalone_ticket = json!({
+        "id": "agy-only", "agent": "Antigravity", "appBundle": "com.google.antigravity",
+        "chat": "Standalone Antigravity", "cwd": folder_text, "project": folder_text, "createdAt": 2,
+        "tag": "hitl", "title": "Standalone Antigravity", "screen": "mac", "kind": "result",
+        "answers": ["ок", "не ок", "пропустить"], "projectName": "hitl", "commit": "frozen-commit",
+        "items": [{"label": "1", "text": "Иконка Antigravity"}]
+    });
+    let auto_ticket = json!({
+        "id": "auto-only", "agent": "", "appBundle": "com.google.antigravity",
+        "chat": "Auto Bundle", "cwd": folder_text, "project": folder_text, "createdAt": 3,
+        "tag": "hitl", "title": "Auto Bundle", "screen": "mac", "kind": "result",
+        "answers": ["ок", "не ок", "пропустить"], "projectName": "hitl", "commit": "frozen-commit",
+        "items": [{"label": "1", "text": "Автоподсос иконки по bundle ID"}]
+    });
+    std::fs::write(case.queued("t3-agy"), t3_ticket.to_string()).unwrap();
+    std::fs::write(case.queued("agy-only"), standalone_ticket.to_string()).unwrap();
+    std::fs::write(case.queued("auto-only"), auto_ticket.to_string()).unwrap();
+    case.play(&[
+        "remote".into(),
+        dump(&case, "t3.json"), snap(&case, "t3.png"),
+        "click Ок".into(), "click Готово".into(),
+        dump(&case, "agy.json"), snap(&case, "agy.png"),
+        "click Ок".into(), "click Готово".into(),
+        dump(&case, "auto.json"), snap(&case, "auto.png"),
+    ]);
+    let t3 = case.seen("t3.json");
+    assert_eq!(t3["app"].as_str(), Some("T3 Code"));
+    let agy = case.seen("agy.json");
+    assert_eq!(agy["app"].as_str(), Some("Antigravity"));
+    let auto = case.seen("auto.json");
+    assert_eq!(auto["app"].as_str(), Some(""));
+    assert_eq!(auto["appWord"].as_str(), Some(""));
+    // If both apps are installed on this Mac, the badged icon PNG is also saved for the iPhone companion.
+    if t3["appWord"].as_str() == Some("") && agy["appWord"].as_str() == Some("") {
+        assert_eq!(t3["appBadge"].as_str(), Some("Antigravity"));
+        assert!(case.home.join("window/remote/icons/T3 Code+Antigravity.png").is_file());
+        assert!(case.home.join("window/remote/icons/Antigravity.png").is_file());
+        assert!(case.home.join("window/remote/icons/com.google.antigravity.png").is_file());
+    }
+    if let Some(keep) = std::env::var_os("CONVEYOR_KEEP_SNAPS") {
+        let _ = std::fs::copy(case.at("t3.png"), Path::new(&keep).join("header-t3-antigravity.png"));
+        let _ = std::fs::copy(case.at("agy.png"), Path::new(&keep).join("header-antigravity.png"));
+        let _ = std::fs::copy(case.at("auto.png"), Path::new(&keep).join("header-auto-bundle.png"));
+    }
+}
+
+#[test]
 fn a_check_queued_before_the_setting_opens_through_it_and_without_it_as_any_address() {
     // A check on disk carries the address it was queued with; the setting is read when the button is pressed.
     let old = "conveyor-chat://Codex/019a8f2e-7c41";

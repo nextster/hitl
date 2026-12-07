@@ -255,7 +255,8 @@ fn the_check_on_the_phone_is_a_check_of_the_window_while_it_is_there() {
     let mut case = Case::new("mac-too-window");
     // The agent a call comes from is read from the environment: this test runs as OpenCode, whatever runs the tests.
     let others: Vec<String> = std::env::vars().map(|(name, _)| name)
-        .filter(|name| name.starts_with("CODEX_") || name.starts_with("CLAUDE")).collect();
+        .filter(|name| name.starts_with("CODEX_") || name.starts_with("CLAUDE")
+            || name.starts_with("T3CODE_") || name.starts_with("ANTIGRAVITY_")).collect();
     for name in &others {
         case.sandbox.unset(name);
     }

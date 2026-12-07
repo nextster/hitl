@@ -102,8 +102,11 @@ struct Ticket: Codable {
     var chat: String?
     /// What opens that chat, when it has an address: one more thing to open, at every item («где диплинк в чат»).
     var chatLink: String?
-    /// Where the check comes from, besides its chat: the agent, and the folder it works in.
+    /// Where the check comes from, besides its chat: the agent, its provider (when hosted in T3 Code),
+    /// the spawning app's bundle identifier for automatic icon lookup, and the folder it works in.
     var agent: String?
+    var provider: String?
+    var appBundle: String?
     var cwd: String?
     /// Which of his projects the check is about, by the name he knows it under: the repository's own folder.
     var projectName: String?

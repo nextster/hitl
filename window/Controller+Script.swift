@@ -41,6 +41,7 @@ extension Controller {
         /// this Mac has no such app to take an icon of.
         var app: String
         var appWord: String
+        var appBadge: String
         /// The project the check is about, as the chip at the start of the head says it.
         var project: String
         var kind: String
@@ -332,7 +333,7 @@ extension Controller {
     private func dump(to path: String) {
         backdrop.layoutSubtreeIfNeeded()
 
-        let state = Dump(id: active?.id ?? "", index: index, marks: marks, holds: holds, origin: who.stringValue, app: app.agent, appWord: app.word, project: project.isHidden ? "" : project.text, kind: kindLabel.stringValue,
+        let state = Dump(id: active?.id ?? "", index: index, marks: marks, holds: holds, origin: who.stringValue, app: app.agent, appWord: app.word, appBadge: app.badgeName, project: project.isHidden ? "" : project.text, kind: kindLabel.stringValue,
                          count: count.stringValue, header: context.title.stringValue, about: context.about.stringValue,
                          item: question.stringValue, before: shown[ObjectIdentifier(before)] == true ? [before.said.caption, before.said.note] : [],
                          facts: shown[ObjectIdentifier(facts)] == true ? facts.facts : [],

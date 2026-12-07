@@ -524,7 +524,7 @@ impl Dispatcher {
             let title: String = Some(text(&current, "title")).filter(|title| !title.is_empty()).unwrap_or(text(&current, "tag")).chars().take(95).collect();
             let project = text(&current, "project");
             let mut ticket = json!({});
-            for key in ["tag", "chat", "chatLink", "agent", "chatIds", "t3Base", "project", "branch", "commit"] {
+            for key in ["tag", "chat", "chatLink", "agent", "provider", "appBundle", "chatIds", "t3Base", "project", "branch", "commit"] {
                 ticket[key] = current.get(key).cloned().unwrap_or(Value::Null);
             }
             ticket["screen"] = json!("mac");
@@ -856,6 +856,8 @@ pub fn show_in_window(queue: &Queue, ticket: &Value) {
             "chatLink": ticket.get("chatLink").cloned().filter(|link| hitl_host_core::truthy(Some(link))).unwrap_or(json!("")),
             // The app the chat runs in: the window and the app on the phone say it by its icon, before the project.
             "agent": ticket.get("agent").cloned().filter(|agent| hitl_host_core::truthy(Some(agent))).unwrap_or(json!("")),
+            "provider": ticket.get("provider").cloned().filter(|p| hitl_host_core::truthy(Some(p))).unwrap_or(Value::Null),
+            "appBundle": ticket.get("appBundle").cloned().filter(|b| hitl_host_core::truthy(Some(b))).unwrap_or(Value::Null),
             "projectName": if project.is_empty() { String::new() } else { hitl_host_core::git::project_name(Some(project)) },
             "cwd": project, "title": ticket.get("title").cloned().filter(|title| hitl_host_core::truthy(Some(title))).unwrap_or(json!("")),
             "about": "", "kind": "checklist", "kindTitle": "на телефоне", "answers": ["работает", "не работает", "пропустить"],

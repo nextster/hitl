@@ -670,9 +670,10 @@ final class Facts: NSView, NSTextViewDelegate, LinkedText {
 /// app said anywhere. The icon is the installed app's own, asked of the system by the app's identifier, so nothing of
 /// another's is kept here; an app this Mac does not have is said by its name, small.
 final class AppMark: NSView {
-    /// The apps chats run in, by the name a check gives its agent.
+    /// The apps chats run in, by the name a check gives its agent or provider.
     private static let apps = ["Claude": "com.anthropic.claudefordesktop", "Codex": "com.openai.codex",
-                               "OpenCode": "ai.opencode.desktop", "T3 Code": "com.t3tools.t3code"]
+                               "OpenCode": "ai.opencode.desktop", "T3 Code": "com.t3tools.t3code",
+                               "Antigravity": "com.google.antigravity"]
     private static var icons: [String: NSImage] = [:]
     private static let face = Face.small(11, .medium)
     /// As tall as the project's tag beside it, so that the head is of one height with an icon and without. An app's
@@ -683,17 +684,37 @@ final class AppMark: NSView {
     static let inHead: CGFloat = 30
     var tall = AppMark.side { didSet { if tall != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
     private var icon: NSImage?
+    private var badge: NSImage?
+    private(set) var provider = ""
+    private(set) var appBundle = ""
+    private var resolvedLabel = ""
     var agent = "" {
-        didSet {
-            icon = AppMark.icon(of: agent)
-            isHidden = agent.isEmpty
-            toolTip = agent.isEmpty ? nil : agent
-            invalidateIntrinsicContentSize()
-            needsDisplay = true
+        didSet { updateMark() }
+    }
+    /// Sets the host app, optional inner provider (shown as a corner badge over the host icon), and optional
+    /// bundle identifier for automatic icon discovery.
+    func show(agent: String, provider: String = "", bundle: String = "") {
+        self.provider = provider
+        self.appBundle = bundle
+        self.agent = agent
+    }
+    private func updateMark() {
+        icon = AppMark.icon(of: agent, bundle: appBundle)
+        badge = (!provider.isEmpty && provider != agent) ? AppMark.icon(of: provider) : nil
+        resolvedLabel = !agent.isEmpty ? agent : (icon != nil ? AppMark.displayName(for: appBundle) : "")
+        isHidden = resolvedLabel.isEmpty && icon == nil
+        if !resolvedLabel.isEmpty && !provider.isEmpty && provider != resolvedLabel {
+            toolTip = "\(resolvedLabel) · \(provider)"
+        } else {
+            toolTip = resolvedLabel.isEmpty ? nil : resolvedLabel
         }
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
     }
     /// What stands in the icon's place when this Mac has no such app: the agent's name.
-    var word: String { icon == nil ? agent : "" }
+    var word: String { icon == nil ? resolvedLabel : "" }
+    /// The provider drawn as a corner badge, or "" when no badge is shown.
+    var badgeName: String { badge != nil ? provider : "" }
 
     init() {
         super.init(frame: .zero)
@@ -704,46 +725,118 @@ final class AppMark: NSView {
 
     required init?(coder: NSCoder) { fatalError("the window is built in code") }
 
-    private static func icon(of agent: String) -> NSImage? {
-        if let known = icons[agent] { return known }
-        guard let identifier = apps[agent], let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else { return nil }
+    private static func appURL(for name: String, bundle: String = "") -> URL? {
+        if !name.isEmpty, let identifier = apps[name],
+           let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
+            return found
+        }
+        if !bundle.isEmpty, let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+            return found
+        }
+        if !name.isEmpty, !name.contains("/"), !name.contains("..") {
+            for base in ["/Applications", (NSHomeDirectory() as NSString).appendingPathComponent("Applications")] {
+                let path = (base as NSString).appendingPathComponent(name + ".app")
+                if FileManager.default.fileExists(atPath: path) {
+                    return URL(fileURLWithPath: path)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func displayName(for bundle: String) -> String {
+        guard let url = appURL(for: "", bundle: bundle) else { return "" }
+        let name = FileManager.default.displayName(atPath: url.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+    }
+
+    private static func icon(of name: String, bundle: String = "") -> NSImage? {
+        guard !name.isEmpty || !bundle.isEmpty else { return nil }
+        let key = "\(name)|\(bundle)"
+        if let known = icons[key] { return known }
+        guard let app = appURL(for: name, bundle: bundle) else { return nil }
         let found = NSWorkspace.shared.icon(forFile: app.path)
-        icons[agent] = found
+        icons[key] = found
         return found
     }
 
     private static var kept: Set<String> = []
 
     /// The same icon as a file, once a run, for the app on the phone: it has no way to this Mac's apps, and asks
-    /// for the file as it asks for an item's picture.
-    static func keep(_ agent: String, in folder: URL) {
-        guard !agent.isEmpty, !kept.contains(agent), let icon = icon(of: agent) else { return }
-        kept.insert(agent)
+    /// for the file as it asks for an item's picture. When a check has a distinct provider (such as Antigravity inside
+    /// T3 Code), the corner badge is baked into the PNG so the phone shows the same mark.
+    static func keep(agent: String, provider: String = "", bundle: String = "", in folder: URL) {
+        guard let main = icon(of: agent, bundle: bundle) else { return }
+        let badge = (!provider.isEmpty && provider != agent) ? icon(of: provider) : nil
+        let key: String
+        if !agent.isEmpty, !provider.isEmpty, provider != agent, badge != nil {
+            key = "\(agent)+\(provider)"
+        } else if !agent.isEmpty {
+            key = agent
+        } else if !bundle.isEmpty {
+            key = bundle
+        } else {
+            return
+        }
+        guard !kept.contains(key) else { return }
+        kept.insert(key)
         let side = 96
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
                                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        context?.imageInterpolation = .high
+        NSGraphicsContext.current = context
+        if let badge {
+            let mainSide: CGFloat = 88
+            main.draw(in: NSRect(x: 0, y: CGFloat(side) - mainSide, width: mainSide, height: mainSide),
+                      from: .zero, operation: .sourceOver, fraction: 1)
+            let badgeSide: CGFloat = 50
+            let pad: CGFloat = 4.5
+            let bx = CGFloat(side) - badgeSide
+            let by: CGFloat = 0
+            Ink.panel.setFill()
+            NSBezierPath(roundedRect: NSRect(x: bx - pad, y: by - pad, width: badgeSide + pad * 2, height: badgeSide + pad * 2),
+                         xRadius: badgeSide * 0.28, yRadius: badgeSide * 0.28).fill()
+            badge.draw(in: NSRect(x: bx, y: by, width: badgeSide, height: badgeSide),
+                       from: .zero, operation: .sourceOver, fraction: 1)
+        } else {
+            main.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        }
         NSGraphicsContext.restoreGraphicsState()
         guard let picture = bitmap.representation(using: .png, properties: [:]) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? picture.write(to: folder.appendingPathComponent(agent + ".png"), options: .atomic)
+        try? picture.write(to: folder.appendingPathComponent(key + ".png"), options: .atomic)
     }
 
     override var intrinsicContentSize: NSSize {
-        guard icon == nil else { return NSSize(width: tall, height: tall) }
-        return NSSize(width: (agent as NSString).size(withAttributes: [.font: AppMark.face]).width.rounded(.up), height: tall)
+        if icon != nil {
+            let extra: CGFloat = badge != nil ? max(2, (tall * 0.1).rounded()) : 0
+            return NSSize(width: tall + extra, height: tall)
+        }
+        return NSSize(width: (resolvedLabel as NSString).size(withAttributes: [.font: AppMark.face]).width.rounded(.up), height: tall)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         if let icon {
-            icon.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            icon.draw(in: NSRect(x: 0, y: 0, width: tall, height: tall), from: .zero, operation: .sourceOver, fraction: 1,
+                      respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            if let badge {
+                let badgeSide = (tall * 0.56).rounded()
+                let pad = max(1.0, tall * 0.05)
+                let bx = bounds.width - badgeSide
+                let by: CGFloat = 0
+                Ink.panel.setFill()
+                NSBezierPath(roundedRect: NSRect(x: bx - pad, y: by - pad, width: badgeSide + pad * 2, height: badgeSide + pad * 2),
+                             xRadius: badgeSide * 0.28, yRadius: badgeSide * 0.28).fill()
+                badge.draw(in: NSRect(x: bx, y: by, width: badgeSide, height: badgeSide), from: .zero, operation: .sourceOver, fraction: 1,
+                           respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            }
             return
         }
         let attributes: [NSAttributedString.Key: Any] = [.font: AppMark.face, .foregroundColor: Ink.soft]
-        let size = (agent as NSString).size(withAttributes: attributes)
-        (agent as NSString).draw(at: NSPoint(x: 0, y: bounds.midY - size.height / 2), withAttributes: attributes)
+        let size = (resolvedLabel as NSString).size(withAttributes: attributes)
+        (resolvedLabel as NSString).draw(at: NSPoint(x: 0, y: bounds.midY - size.height / 2), withAttributes: attributes)
     }
 }
 

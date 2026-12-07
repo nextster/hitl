@@ -130,7 +130,8 @@ fn command_of(program: &OsStr, arguments: &[OsString], options: &Options) -> Com
 /// The caller as the journal names it: the app and the id of the chat this process runs in, or "".
 fn caller() -> String {
     for (app, key) in [("Codex", "CODEX_THREAD_ID"), ("Claude", "CLAUDE_CODE_HOST_SESSION_ID"),
-                       ("Claude", "CLAUDE_CODE_SESSION_ID"), ("OpenCode", "OPENCODE_SESSION_ID")] {
+                       ("Claude", "CLAUDE_CODE_SESSION_ID"), ("OpenCode", "OPENCODE_SESSION_ID"),
+                       ("Antigravity", "ANTIGRAVITY_CONVERSATION_ID")] {
         if let Some(id) = crate::var(key).filter(|id| !id.is_empty()) {
             return format!("{app}:{id}");
         }

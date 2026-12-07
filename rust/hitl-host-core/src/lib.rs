@@ -14,8 +14,8 @@ pub mod process;
 pub mod progress;
 
 pub use hitl::common::{
-    EXIT_BUSY, EXIT_REFUSED, Env, agent, chat_link, chat_prefix, chat_tag, chat_title, clock, did, dumps, dumps_line,
-    env, history, history_file, items_word, list_of, minutes, new_id, now, number_of, plural, read_json, read_text,
+    EXIT_BUSY, EXIT_REFUSED, Env, agent, app_bundle, chat_link, chat_prefix, chat_tag, chat_title, clock, did, dumps, dumps_line,
+    env, history, history_file, items_word, list_of, minutes, new_id, now, number_of, plural, provider, read_json, read_text,
     record, say, text_links, text_of, truthy, var, which, write_json,
 };
 pub use paths::{command, entry, home, root};

@@ -314,6 +314,14 @@ fn submit(queue: &Queue, given: &Submission) -> Result<Value, String> {
         if let Some(base) = environment.get("T3CODE_HOME").filter(|path| !path.is_empty()) {
             ticket["t3Base"] = json!(base);
         }
+        let provider = hitl_host_core::provider(&environment);
+        if !provider.is_empty() {
+            ticket["provider"] = json!(provider);
+        }
+        let bundle = hitl_host_core::app_bundle(&environment);
+        if !bundle.is_empty() {
+            ticket["appBundle"] = json!(bundle);
+        }
         if given.prepare { ticket["preparation"] = json!({}); }
         let mut launch_arguments: Vec<String> = given.app_arguments.clone();
         if overlay {
