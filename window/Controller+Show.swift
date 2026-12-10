@@ -50,9 +50,9 @@ extension Controller {
     /// Explanations already have a negative answer; checklist items need a separate unclear step.
     var offersUnclear: Bool {
         guard let ticket = active else { return false }
-        return ticket.isOnPhone || itemKind != "explain"
+        return ticket.isSyncedApp || itemKind != "explain"
     }
-    var offersVisualize: Bool { offersUnclear && active?.isOnPhone == false }
+    var offersVisualize: Bool { offersUnclear && active?.isSyncedApp == false }
     var isEditingNote: Bool { panel.firstResponder === note.text }
     var hasKeyboard: Bool { scriptedKeyboard || panel.isKeyWindow }
 
@@ -116,7 +116,7 @@ extension Controller {
             case "action": tap.symbol = action.symbol
             default: break
             }
-            tap.toolTip = "Выполняется на iPhone"
+            tap.toolTip = active?.isOnPhone == true ? "Выполняется на iPhone" : "Выполняется в приложении"
             tap.setAccessibilityLabel(tap.said)
             tap.key = taken + number < 9 ? "⌘\(taken + number + 1)" : ""
             let went = trail(at: number)
@@ -297,7 +297,7 @@ extension Controller {
         let color = tint(of: itemKind)
         // The card shows the pictures of the item he looked from: on another item it has nothing to show.
         if lookingAt != nil, lookedIn != ticket.id + "/" + mark.label { closeLook() }
-        if ticket.isOnPhone, mark.label != toldCurrent {
+        if ticket.isSyncedApp, mark.label != toldCurrent {
             // He came to another item here, by a key, an answer or a click: the panel on the phone goes there too.
             toldCurrent = mark.label
             if !followingPhone {

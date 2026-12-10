@@ -12,10 +12,10 @@ extension Controller {
             .compactMap { try? decoder.decode(Ticket.self, from: Data(contentsOf: $0)) }
             .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         ending.formIntersection(found.map(\.id))
-        // A build that has gone on the phone and has not been on this window yet is the next check: it waits for
+        // A build that has gone into a synced app and has not been on this window yet is the next check: it waits for
         // the one he is at, not for the queue before it.
         let line = found.filter { !ending.contains($0.id) }
-        let next = { (ticket: Ticket) in ticket.isOnPhone && !self.broughtForward.contains(ticket.id) }
+        let next = { (ticket: Ticket) in ticket.isSyncedApp && !self.broughtForward.contains(ticket.id) }
         return line.filter(next) + line.filter { !next($0) }
     }
 
@@ -116,7 +116,14 @@ extension Controller {
     /// Takes in what he did on the phone since the last look: a later answer or comment replaces the one here,
     /// and the window goes to the item he has come to there.
     func hearPhone() {
-        guard let ticket = active, ticket.isOnPhone, let file = side("phone.json", of: ticket),
+        guard let ticket = active, ticket.isSyncedApp else { return }
+        if scriptFile == nil, !FileManager.default.fileExists(atPath: queueDirectory.appendingPathComponent("\(ticket.id).json").path) {
+            ending.remove(ticket.id)
+            kept[ticket.id] = nil
+            reload()
+            return
+        }
+        guard let file = side("phone.json", of: ticket),
               let data = try? Data(contentsOf: file), let phone = try? JSONDecoder().decode(PhoneSide.self, from: data),
               phone.id == ticket.id else { return }
         var changed = false
@@ -158,7 +165,7 @@ extension Controller {
 
     /// The buttons of the item on the window that the phone runs.
     var phoneActions: [PhoneSide.Action] {
-        guard active?.isOnPhone == true, marks.indices.contains(index) else { return [] }
+        guard active?.isSyncedApp == true, marks.indices.contains(index) else { return [] }
         return phoneOffers[marks[index].label] ?? []
     }
 
@@ -186,14 +193,14 @@ extension Controller {
     /// The button is known by its place among the item's: a switch flipped asks for another action than before.
     func trail(at number: Int) -> (text: String, failed: Bool) {
         guard let run = phoneRun, phoneRunPlace == number, marks.indices.contains(index), run.label == marks[index].label else { return ("", false) }
-        guard let ran = phoneRan, ran.at == run.at else { return ("отправлено на телефон…", false) }
+        guard let ran = phoneRan, ran.at == run.at else { return (active?.isOnPhone == true ? "отправлено на телефон…" : "отправлено в приложение…", false) }
         guard let failure = ran.failure, !failure.isEmpty else { return ("сделано", false) }
         return ("не вышло: " + (failure.count > 70 ? String(failure.prefix(69)) + "…" : failure), true)
     }
 
-    /// Leaves word of what was done here, for the phone: every answer with its time, and the end of the check.
+    /// Leaves word of what was done here, for the synced app: every answer with its time, and the end of the check.
     func tellPhone(finish: String? = nil) {
-        guard let ticket = active, ticket.isOnPhone, let file = side("mac.json", of: ticket) else { return }
+        guard let ticket = active, ticket.isSyncedApp, let file = side("mac.json", of: ticket) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let said = MacSide(id: ticket.id, results: marks, current: marks.indices.contains(index) ? marks[index].label : nil,
                            currentAt: currentAt > 0 ? currentAt : nil, run: phoneRun, finish: finish)
@@ -205,7 +212,7 @@ extension Controller {
     /// An answer or a comment changed here, now.
     func touch(_ number: Int) {
         if marks.indices.contains(number) { marks[number].mac = fromPhone ? nil : true }
-        guard active?.isOnPhone == true, marks.indices.contains(number) else { return }
+        guard active?.isSyncedApp == true, marks.indices.contains(number) else { return }
         marks[number].at = stamp()
         tellPhone()
     }
@@ -225,7 +232,7 @@ extension Controller {
                                     windowNumber: panel.windowNumber)
         journalLastCheck = ticket.id
         active = ticket
-        if ticket.isOnPhone { broughtForward.insert(ticket.id) }
+        if ticket.isSyncedApp { broughtForward.insert(ticket.id) }
         if let was = kept[ticket.id], was.marks.count == ticket.items.count {
             marks = was.marks
             index = min(was.index, ticket.items.count - 1)
@@ -299,8 +306,8 @@ extension Controller {
         if number == unclearNumber || number == visualizeNumber {
             // Not a no: the chat says this item again, and the other answers of the check stand.
             guard offersUnclear else { return }
-            marks[index].state = active?.isOnPhone == true ? "unclear" : "problem"
-            marks[index].unclear = active?.isOnPhone == true ? nil : true
+            marks[index].state = active?.isSyncedApp == true ? "unclear" : "problem"
+            marks[index].unclear = active?.isSyncedApp == true ? nil : true
             marks[index].visualize = number == visualizeNumber ? true : nil
             marks[index].choice = nil
             marks[index].choices = nil
@@ -383,8 +390,8 @@ extension Controller {
         takeLivePageValues()
         for number in marks.indices { marks[number].note = marks[number].note.trimmingCharacters(in: .whitespacesAndNewlines) }
         quietUntil = Date().addingTimeInterval(0.5)
-        if ticket.isOnPhone {
-            // The check is the phone's: its queue ends it there too and writes the one verdict, with what was marked on both screens.
+        if ticket.isSyncedApp {
+            // The check is hosted by a synced app: its queue ends it there too and writes the one verdict, with what was marked on both screens.
             tellPhone(finish: how == "done" ? "done" : "rework")
             ending.insert(ticket.id)
             kept[ticket.id] = nil

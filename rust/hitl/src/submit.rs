@@ -1344,8 +1344,8 @@ pub fn presentation(ticket: &Value) -> Value {
     crate::names::presentation(ticket, &common::env()).ok().filter(Value::is_object).unwrap_or(fallback)
 }
 
-/// The ticket written into the queue (check.submit).
-pub fn submit(parsed: Value) -> Value {
+/// Builds the ticket JSON object without writing it into the queue.
+pub fn build_ticket(parsed: Value) -> Value {
     let environment = common::env();
     let title = common::chat_title(&environment);
     let prefix = common::chat_prefix(&title, 16);
@@ -1403,13 +1403,25 @@ pub fn submit(parsed: Value) -> Value {
         map.insert("chat".into(), label.get("chat").cloned().unwrap_or(Value::Null));
         map.insert("chatRef".into(), label.get("reference").cloned().unwrap_or(Value::Null));
     }
-    let ticket_id = common::text_of(&ticket, "id").to_string();
-    if let Err(error) = common::write_json(&window::queue_folder().join(format!("{ticket_id}.json")), &ticket) {
+    ticket
+}
+
+/// Writes a built ticket into the queue folder and emits `hitl.queued`.
+pub fn write_ticket(ticket: &Value) {
+    let ticket_id = common::text_of(ticket, "id");
+    let kind = common::text_of(ticket, "kind");
+    if let Err(error) = common::write_json(&window::queue_folder().join(format!("{ticket_id}.json")), ticket) {
         common::say(&format!("{} check: {error}", common::tool()));
         common::exit(1);
     }
     common::emit("hitl.queued", json!({"request": ticket_id, "source": "hitl",
-                                       "context": {"kind": kind, "items": common::list_of(&ticket, "items").len()}}));
+                                       "context": {"kind": kind, "items": common::list_of(ticket, "items").len()}}));
+}
+
+/// The ticket written into the queue (check.submit).
+pub fn submit(parsed: Value) -> Value {
+    let ticket = build_ticket(parsed);
+    write_ticket(&ticket);
     ticket
 }
 

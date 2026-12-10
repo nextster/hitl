@@ -95,6 +95,7 @@ struct Ticket: Codable {
     var udid: String?
     var folder: String?
     var isOnPhone: Bool { screen == "iphone" }
+    var isSyncedApp: Bool { screen == "iphone" || screen == "mac-app" }
     var tag: String
     var chatIds: [String]?
     var chatRef: String?
