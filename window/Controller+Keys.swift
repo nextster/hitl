@@ -178,7 +178,7 @@ extension Controller {
                 hold(event, { [weak self] in self?.answerRows.last }) { [weak self] in self?.mark(visualizeNumber) }
                 return true
             }
-            if typed == unclearKey, !flags.contains(.command), offersUnclear || (itemKind == "explain" && active?.isOnPhone != true && options.isEmpty && answers.count > 1) {
+            if typed == unclearKey, !flags.contains(.command), offersUnclear || (itemKind == "explain" && active?.isSyncedApp != true && options.isEmpty && answers.count > 1) {
                 if offersUnclear {  // «не понял», the last row of every item
                     hold(event, { [weak self] in self?.answerRows.first { $0.key == unclearKey } }) { [weak self] in self?.mark(unclearNumber) }
                 } else {  // an explanation says it with its own second answer, «не понятно»

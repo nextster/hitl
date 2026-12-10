@@ -759,3 +759,68 @@ fn a_check_queued_before_the_setting_opens_through_it_and_without_it_as_any_addr
         assert_eq!(strings(&after["ran"]), ran, "{name}");
     }
 }
+
+#[test]
+fn synced_mac_app_check_syncs_and_finishes_through_mac_json() {
+    let case = Case::new("mac-app");
+    let ticket_id = "1210-120000-001-r38";
+    let folder = case.home.join("mac-sync").join(ticket_id);
+    std::fs::create_dir_all(&folder).unwrap();
+    let phone_state = json!({
+        "id": ticket_id,
+        "results": [{"label": "1", "state": "ok", "note": "проверено в приложении", "at": 100.0}],
+        "current": "2",
+        "currentAt": 100.0,
+        "offers": [{"label": "2", "actions": [{"id": "seed", "title": "Подготовить", "kind": "action"}]}]
+    });
+    std::fs::write(folder.join("phone.json"), phone_state.to_string()).unwrap();
+    let ticket_json = json!({
+        "id": ticket_id,
+        "screen": "mac-app",
+        "device": "Mac",
+        "folder": folder.display().to_string(),
+        "tag": "r/38",
+        "chat": "r/38 · Realize",
+        "title": "Плашка",
+        "about": "Синхронизация с Mac-приложением.",
+        "kind": "checklist",
+        "kindTitle": "на Маке",
+        "answers": ["работает", "не работает", "пропустить"],
+        "project": "",
+        "branch": "",
+        "commit": "",
+        "items": [
+            {"label": "1", "text": "Раз"},
+            {"label": "2", "text": "Два"}
+        ],
+        "createdAt": 4e9
+    });
+    std::fs::create_dir_all(case.home.join("queue")).unwrap();
+    std::fs::write(case.queued(ticket_id), ticket_json.to_string()).unwrap();
+
+    case.play(&[
+        dump(&case, "loaded.json"),
+        "click Подготовить".into(),
+        dump(&case, "ran.json"),
+        "click Шаг непонятен".into(),
+        "text Что здесь жать?".into(),
+        "click Готово".into(),
+    ]);
+
+    let loaded = case.seen("loaded.json");
+    assert_eq!(loaded["onPhone"], Value::Bool(false));
+    assert_eq!(loaded["kind"].as_str(), Some("на Маке"));
+    assert_eq!(loaded["index"], json!(1));
+    assert_eq!(loaded["note"].as_str(), Some(""));
+
+    let ran = case.seen("ran.json");
+    assert_eq!(strings(&ran["trails"]), ["отправлено в приложение…"]);
+
+    let said = read(&folder.join("mac.json"));
+    assert_eq!(said["id"], ticket_id);
+    assert_eq!(said["finish"], "done");
+    assert_eq!(said["run"]["action"], "seed");
+    assert_eq!(said["results"][1]["state"], "unclear");
+    assert_eq!(said["results"][1]["note"], "Что здесь жать?");
+    assert!(!case.home.join("done").join(format!("{ticket_id}.json")).exists());
+}

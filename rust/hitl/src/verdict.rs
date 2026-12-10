@@ -413,8 +413,14 @@ pub fn verdict_text(verdict: &Value, compact: bool) -> String {
             lines.extend([String::new(), "Снимки экрана к комментариям, открой файлы:".into()]);
             lines.extend(shots.iter().map(|(label, shot)| format!("{label}. {shot}")));
         }
-        // He may have ended it in the app on the phone, which shows the window's queue: the same answer, said where.
-        let place = if is(verdict.get("endedOn"), "phone") { "в приложении «Конвейер» на телефоне" } else { "в окне на Маке" };
+        // He may have ended it in the app on the phone, which shows the window's queue, or in the Mac app: the same answer, said where.
+        let place = if is(verdict.get("endedOn"), "phone") {
+            "в приложении «Конвейер» на телефоне"
+        } else if is(verdict.get("endedOn"), "mac-app") {
+            "в приложении на Маке"
+        } else {
+            "в окне на Маке"
+        };
         if compact {
             lines.push(if done {
                 format!("Завершено {}: {place} · Готово.", common::by_whom())
@@ -746,5 +752,15 @@ pub(crate) mod tests {
         let compact = verdict_text(&json!({"title": "Т", "how": "rework", "results": [{"label": "1", "state": "ok"}]}), true);
         assert_eq!(compact, "«Т»\n1 работает\nМаша вернула на доработку: в окне на Маке.");
         assert!(green("action").starts_with("Маша отметила, что всё сделала."));
+    }
+
+    #[test]
+    fn mac_app_ended_on_says_in_mac_app() {
+        let _place = place(true);
+        let verdict = json!({"id": "1", "title": "М", "how": "done", "endedOn": "mac-app",
+                             "results": [{"label": "1", "state": "ok", "note": ""}]});
+        assert!(verdict_text(&verdict, false).contains("кнопкой «Готово» в приложении на Маке."));
+        let compact = verdict_text(&verdict, true);
+        assert!(compact.contains("Завершено Проверяющим: в приложении на Маке · Готово."), "{compact}");
     }
 }
