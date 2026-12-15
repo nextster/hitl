@@ -1,6 +1,7 @@
 // A picture looked at closer: the card it stands on in the middle of the screen, and the panel that holds the card.
 
 import AppKit
+import AVKit
 
 /// The card: the picture as large as it fits, and under it which of the item's pictures this is and the keys.
 /// A click on an arrow goes to the next picture, a click anywhere else puts the card away.
@@ -10,6 +11,29 @@ final class Preview: NSView {
     private static let narrowest: CGFloat = 340
 
     var image: NSImage? { didSet { needsDisplay = true } }
+    private var movie: AVPlayerView?
+
+    func play(_ url: URL) {
+        let view = AVPlayerView(frame: pictureRoom)
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = false
+        view.autoresizingMask = [.width, .height]
+        view.player = AVPlayer(url: url)
+        addSubview(view)
+        movie = view
+        view.player?.play()
+    }
+
+    func stopPlayback() {
+        movie?.player?.pause()
+        movie?.player = nil
+        movie?.removeFromSuperview()
+        movie = nil
+    }
+
+    private var pictureRoom: NSRect {
+        NSRect(x: Preview.pad, y: Preview.bar, width: bounds.width - 2 * Preview.pad, height: bounds.height - Preview.bar - Preview.pad)
+    }
     /// Which of the item's pictures this is, and of how many; one picture has no arrows.
     var number = 0 { didSet { needsDisplay = true } }
     var count = 1 { didSet { needsDisplay = true } }
@@ -37,7 +61,7 @@ final class Preview: NSView {
         Ink.keyLitEdge.withAlphaComponent(0.7).setStroke()
         shape.stroke()
 
-        let room = NSRect(x: Preview.pad, y: Preview.bar, width: bounds.width - 2 * Preview.pad, height: bounds.height - Preview.bar - Preview.pad)
+        let room = pictureRoom
         if let image, image.size.width > 0, image.size.height > 0 {
             let ratio = min(room.width / image.size.width, room.height / image.size.height)
             let fitted = NSSize(width: (image.size.width * ratio).rounded(.down), height: (image.size.height * ratio).rounded(.down))

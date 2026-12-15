@@ -171,10 +171,19 @@ pub struct MacSync {
 
 impl MacSync {
     pub fn new(ticket: Value, sync_folder: PathBuf, bundle_id: String, pid: Option<u32>) -> Self {
+        let data = find_container_data(&bundle_id, pid);
+        Self::in_container(ticket, sync_folder, bundle_id, pid, data)
+    }
+
+    /// The simulator's data directory is resolved by device and app, never by a Mac bundle lookup.
+    pub fn for_simulator(ticket: Value, sync_folder: PathBuf, data: PathBuf) -> Self {
+        Self::in_container(ticket, sync_folder, String::new(), None, Some(data))
+    }
+
+    fn in_container(ticket: Value, sync_folder: PathBuf, bundle_id: String, pid: Option<u32>, container_data: Option<PathBuf>) -> Self {
         let _ = std::fs::create_dir_all(&sync_folder);
         let _ = std::fs::remove_file(sync_folder.join("phone.json"));
         let _ = std::fs::remove_file(sync_folder.join("mac.json"));
-        let container_data = find_container_data(&bundle_id, pid);
         Self {
             ticket,
             sync_folder,
@@ -321,7 +330,8 @@ impl MacSync {
             let final_mine = self.read_mac().or(mine);
             let merged = merge_report(&self.ticket, self.last_report.as_ref(), final_mine.as_ref());
             let how = if merged.iter().all(|entry| truthy(entry.get("state"))) { "done" } else { "rework" };
-            return Some(self.finalize(how, "mac-app", final_mine.as_ref()));
+            let source = if self.ticket.get("simulatorUDID").is_some() { "simulator" } else { "mac-app" };
+            return Some(self.finalize(how, source, final_mine.as_ref()));
         }
 
         None
@@ -364,7 +374,7 @@ impl MacSync {
 
 /// Builds a `hitl` verdict object from a Mac-app check ticket and synchronized answers.
 /// Keeps `"screen": "mac"` so `hitl queue`, `last-check`, and `said_before` treat it identically to Mac checks,
-/// and records `"endedOn"` (`"mac-app"` or `"mac"`). Maps `"unclear"` to `state: "problem", unclear: true`.
+/// and records where it ended (app, simulator or window). Maps `"unclear"` to `state: "problem", unclear: true`.
 pub fn build_verdict(ticket: &Value, report: Option<&Value>, mine: Option<&Value>, how: &str, ended_on: &str) -> Value {
     let mut verdict = Map::new();
     for key in TICKET_KEYS {

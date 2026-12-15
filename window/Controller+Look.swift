@@ -41,11 +41,15 @@ extension Controller {
     /// The card with the picture he is at, as large as it fits in this much room.
     private func fill(_ card: Preview, room: NSSize) {
         guard let at = lookingAt, looked.indices.contains(at) else { return }
-        let image = picture(looked[at])
+        card.stopPlayback()
+        let file = URL(fileURLWithPath: looked[at])
+        let movie = Media.isMovie(file)
+        let image = movie ? Media.cachedPoster(for: file) : picture(looked[at])
         card.image = image
         card.number = at
         card.count = looked.count
-        card.setFrameSize(Preview.size(for: image?.size ?? .zero, in: room))
+        card.setFrameSize(Preview.size(for: image?.size ?? (movie ? NSSize(width: 640, height: 480) : .zero), in: room))
+        if movie, scriptFile == nil { card.play(file) }
     }
 
     /// Puts the card in the middle of the screen the window is on, over the window and over the page.
@@ -83,6 +87,7 @@ extension Controller {
     func closeLook() {
         guard lookingAt != nil else { return }
         lookingAt = nil
+        (lookPanel?.contentView as? Preview)?.stopPlayback()
         lookPanel?.orderOut(nil)
     }
 

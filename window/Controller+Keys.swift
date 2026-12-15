@@ -92,8 +92,8 @@ extension Controller {
             case 9 where !folded:  // ⌘V, wherever in the window the keyboard is
                 paste(from: .general)
                 return true
-            case 1 where !folded && active?.isOnPhone == true:  // ⌘S: the phone's screen into the comment
-                if !event.isARepeat { hold(event, { [weak self] in self?.phoneShot }) { [weak self] in self?.takePhoneShot() } }
+            case 1 where !folded && active?.captureTarget != nil:
+                if !event.isARepeat { hold(event, { [weak self] in self?.phoneShot }) { [weak self] in self?.takeScreen(video: false) } }
                 return true
             default:
                 break

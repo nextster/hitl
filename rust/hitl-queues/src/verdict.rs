@@ -248,7 +248,7 @@ pub fn verdict_text(ticket: &Value, compact: bool) -> String {
     }).collect();
     if !shots.is_empty() {
         lines.push(String::new());
-        lines.push("Снимки экрана к комментариям, открой файлы:".into());
+        lines.push(hitl::verdict::attachment_heading(&shots).into());
         lines.extend(shots.iter().map(|(label, shot)| format!("{label}. {shot}")));
     }
     if hitl_host_core::truthy(result.get("note")) {

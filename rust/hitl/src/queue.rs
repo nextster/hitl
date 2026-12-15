@@ -16,7 +16,7 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-/// Verdicts and the screenshots of their comments are kept two weeks.
+/// Verdicts and their media are kept two weeks.
 pub const KEEP_DONE_SECONDS: f64 = 14.0 * 24.0 * 3600.0;
 /// The check was dropped, or there is no such check.
 pub const EXIT_NOT_CHECKED: i32 = 2;
@@ -183,10 +183,13 @@ pub fn wait_for(ticket_id: &str, acknowledge: bool) -> i32 {
     }
 }
 
-/// Old verdicts go, and the screenshots of their comments with them (check.clean_done).
+/// Old verdicts go, and the media of their comments with them (check.clean_done).
 pub fn clean_done() {
     let now = common::now();
-    let old = files_ending(&window::done_folder(), ".json").into_iter().chain(files_ending(&window::shots_folder(), ".png"));
+    let media = common::sorted_dir(&window::shots_folder()).into_iter().filter(|path| {
+        matches!(path.extension().and_then(|ext| ext.to_str()), Some("png" | "mp4" | "mov" | "m4v"))
+    });
+    let old = files_ending(&window::done_folder(), ".json").into_iter().chain(media);
     for path in old {
         if modified(&path).is_some_and(|time| now - time > KEEP_DONE_SECONDS) {
             let _ = std::fs::remove_file(&path);
@@ -710,7 +713,7 @@ mod tests {
     fn old_verdicts_go_with_the_screenshots_of_their_comments() {
         let place = place(true);
         let old = SystemTime::now() - Duration::from_secs_f64(KEEP_DONE_SECONDS + 60.0);
-        for name in ["done/old.json", "done/new.json", "shots/old.png", "shots/old.txt"] {
+        for name in ["done/old.json", "done/new.json", "shots/old.png", "shots/old.mp4", "shots/old.mov", "shots/old.m4v", "shots/old.txt"] {
             let path = place.home.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "{}").unwrap();
