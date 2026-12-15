@@ -55,7 +55,7 @@ final class QueueModel {
     private var farRetry: Task<Void, Never>?
     /// Which network the phone is on: when it changes, the way in use is gone with it, whatever it still looks like.
     private let paths = NWPathMonitor()
-    private var network: String?
+    private var network: (name: String, cellular: Bool)?
     private var began = Date.distantPast
     /// At home the Mac answers in a fraction of a second: the server's room is taken once home has had this long.
     private let headStart = 1.2
@@ -120,7 +120,8 @@ final class QueueModel {
         }
         paths.pathUpdateHandler = { [weak self] path in
             let now = path.status == .satisfied ? (path.availableInterfaces.first.map { "\($0.type) \($0.name)" } ?? "some") : "none"
-            MainActor.assumeIsolated { self?.networkIs(now) }
+            let cellular = path.status == .satisfied && path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi)
+            MainActor.assumeIsolated { self?.networkIs((now, cellular)) }
         }
         paths.start(queue: .main)
     }
@@ -165,12 +166,19 @@ final class QueueModel {
 
     /// The phone went from one network to another, from Wi‑Fi to the mobile one or back: the way that was in
     /// use belonged to the old one. It is not waited for to fail; the Mac is looked for anew, both ways.
-    private func networkIs(_ now: String) {
-        defer { network = now }
-        guard let before = network, before != now, isActive else { return }
+    private func networkIs(_ now: (name: String, cellular: Bool)) {
+        let before = network
+        network = now
+        guard isActive else { return }
+        guard let before else {
+            // On a cold launch the server can answer before the first path update.
+            if now.cellular, far != nil { settle() }
+            return
+        }
+        guard before != now else { return }
         letGo()
         rounds = 0
-        if now != "none" { connect() } else { again(in: 1) }
+        if now.name != "none" { connect() } else { again(in: 1) }
     }
 
     /// One round of looking for the Mac: at home, by each of its addresses in turn, and in the server's room
@@ -318,21 +326,23 @@ final class QueueModel {
         room.start()
     }
 
-    /// Chooses with what is known by now: the room is taken when the Mac is in it and home has said no or
-    /// has had its head start.
+    /// On cellular, use the server's answer without waiting for local addresses to time out.
+    private var canSkipHome: Bool {
+        homeFailed || (network?.cellular == true && far != nil)
+    }
+
     private func settle() {
         guard isActive, mac == nil else { return }
-        if let far, far.mac == .here, homeFailed || Date().timeIntervalSince(began) >= headStart {
+        if let far, far.mac == .here, canSkipHome || Date().timeIntervalSince(began) >= headStart {
             return take(far)
         }
         judge()
         if homeFailed { again(in: homeRests ? 2 : 3) }
     }
 
-    /// With no way to the Mac, what the screen says of it: nothing waits, or the Mac is not there. Not before
-    /// home has said no; and while the room has not said how things are, the looking goes on a moment more.
+    /// With no way to the Mac, what the screen says of it: nothing waits, or the Mac is not there.
     private func judge() {
-        guard mac == nil, homeFailed else { return }
+        guard mac == nil, canSkipHome else { return }
         if let far, far.mac == .unknown, !homeRests { return }
         queue = nil
         link = homeRests || far?.mac == .resting ? .nothingWaits : .away
