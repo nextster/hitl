@@ -9,6 +9,10 @@ extension Controller {
         leaveNote()
         closeLook()
         folded.toggle()
+        if folded {
+            wantsActive = false
+            if scriptFile == nil { stepBack() }
+        }
         if folded, full { leaveFull() }
         refreshChrome()
         layout()
@@ -46,8 +50,10 @@ extension Controller {
         if isUp {
             ActionJournal.shared.record("hitl.window.hide", request: active?.id ?? journalLastCheck, outcome: "hide_requested", reason: "queue_empty", windowNumber: panel.windowNumber, marked: holds, waiting: tickets.count)
         }
+        wantsActive = false
         setDown()
         panel.orderOut(nil)
+        if scriptFile == nil { stepBack() }
         // A window put away has no keyboard. A scripted run only counts as having it, and here stops counting.
         if scriptedKeyboard {
             scriptedKeyboard = false

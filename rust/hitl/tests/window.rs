@@ -863,3 +863,43 @@ fn synced_mac_app_check_syncs_and_finishes_through_mac_json() {
     assert_eq!(said["results"][1]["note"], "Что здесь жать?");
     assert!(!case.home.join("done").join(format!("{ticket_id}.json")).exists());
 }
+
+#[test]
+fn focusing_the_comment_requests_app_activation_and_leaving_or_folding_clears_it() {
+    let case = Case::new("voice-focus");
+    case.queue(&["--title", "Диктовка", "--check", "1. Раз", "--check", "2. Два"]);
+    case.play(&[
+        dump(&case, "initial.json"),
+        "click Не работает".into(),
+        dump(&case, "editing.json"),
+        "paste-text продиктовано".into(),
+        dump(&case, "pasted.json"),
+        "click Работает".into(),
+        dump(&case, "left.json"),
+        "focus".into(),
+        dump(&case, "refocused.json"),
+        "click Свернуть".into(),
+        dump(&case, "folded.json"),
+    ]);
+
+    let initial = case.seen("initial.json");
+    assert_eq!((initial["editing"].as_bool(), initial["wantsActive"].as_bool()), (Some(false), Some(false)));
+
+    let editing = case.seen("editing.json");
+    assert_eq!((editing["editing"].as_bool(), editing["wantsActive"].as_bool()), (Some(true), Some(true)));
+
+    let pasted = case.seen("pasted.json");
+    assert_eq!((pasted["note"].as_str(), pasted["editing"].as_bool(), pasted["wantsActive"].as_bool()),
+               (Some("продиктовано"), Some(true), Some(true)));
+
+    let left = case.seen("left.json");
+    assert_eq!((left["index"].as_i64(), left["editing"].as_bool(), left["wantsActive"].as_bool()),
+               (Some(1), Some(false), Some(false)));
+
+    let refocused = case.seen("refocused.json");
+    assert_eq!((refocused["editing"].as_bool(), refocused["wantsActive"].as_bool()), (Some(true), Some(true)));
+
+    let folded = case.seen("folded.json");
+    assert_eq!((folded["folded"].as_bool(), folded["editing"].as_bool(), folded["wantsActive"].as_bool()),
+               (Some(true), Some(false), Some(false)));
+}

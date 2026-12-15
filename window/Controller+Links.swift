@@ -108,6 +108,7 @@ extension Controller {
     @objc func otherCameForward(_ notice: Notification) {
         guard let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != getpid() else { return }
         appBefore = app
+        wantsActive = false
         let handedBack = handedBackAt.map { Date().timeIntervalSince($0) < 1 } ?? false
         handedBackAt = nil
         // Only an app with windows of its own: what draws over the screen without one, the screenshot
@@ -115,12 +116,14 @@ extension Controller {
         if !handedBack, scriptFile == nil, app.activationPolicy == .regular { stepAside() }
     }
 
-    /// This app became the active one. It asks for that only to open a link; macOS also does it by itself
-    /// when the window is started by a chat of the app in front, and then he would be typing into nothing.
+    /// This app became the active one. It asks for that only to open a link or while editing a comment; macOS also
+    /// does it by itself when the window is started by a chat of the app in front, and then he would be typing into nothing.
     @objc func cameForward() {
         timesForward += 1
         if waitingToOpen != nil {
             openWaiting()
+        } else if wantsActive || isEditingNote {
+            if scriptFile == nil, !panel.isKeyWindow { panel.makeKey() }
         } else {
             stepBack()
         }
