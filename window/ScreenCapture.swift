@@ -62,7 +62,9 @@ final class ScreenCapture: NSObject {
             launch(["devicectl", "device", "capture", video ? "screenrecording" : "screenshot",
                     "--device", udid, "--destination", file.path])
         case .simulator(let udid):
-            launch(["simctl", "io", udid] + (video ? ["recordVideo", "--codec=h264"] : ["screenshot"]) + [file.path])
+            let command = ["simctl", "io", udid] + (video ? ["recordVideo", "--codec=h264"] : ["screenshot"])
+            // Keep the default display when possible. With two active displays simctl returns EINVAL.
+            launch(command + [file.path], onInvalidArgument: command + ["--display=primary", file.path])
         case .window(let pid, let bundle):
             Task { @MainActor in
                 do { try await captureWindow(pid: pid, bundle: bundle) }
@@ -77,7 +79,7 @@ final class ScreenCapture: NSObject {
         complete()
     }
 
-    private func launch(_ arguments: [String]) {
+    private func launch(_ arguments: [String], onInvalidArgument retry: [String]? = nil) {
         let process = Process()
         child = process
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
@@ -88,6 +90,10 @@ final class ScreenCapture: NSObject {
             DispatchQueue.main.async {
                 guard let self, self.finished != nil else {
                     try? FileManager.default.removeItem(at: file)
+                    return
+                }
+                if process.terminationStatus == EINVAL, !self.stopping, let retry {
+                    self.launch(retry)
                     return
                 }
                 self.complete(process.terminationStatus == 0 ? nil : "Не удалось снять экран")
