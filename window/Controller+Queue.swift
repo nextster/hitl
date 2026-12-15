@@ -33,6 +33,8 @@ extension Controller {
         kept = kept.filter { entry in tickets.contains { $0.id == entry.key } }
         dropLivePages()
         if let current = active, !tickets.contains(where: { $0.id == current.id }) {
+            capture?.cancel()
+            capture = nil
             ActionJournal.shared.record("hitl.card.left", request: current.id, outcome: "removed", reason: "active_missing_from_queue")
             active = nil  // dropped from outside
         }
@@ -228,6 +230,7 @@ extension Controller {
 
     /// Puts a check on the window: fresh, or as he left it.
     private func take(_ ticket: Ticket) {
+        mediaStatus.stringValue = ""
         ActionJournal.shared.record("hitl.card.shown", request: ticket.id, outcome: "selected", related: active?.id ?? "",
                                     windowNumber: panel.windowNumber)
         journalLastCheck = ticket.id
@@ -263,7 +266,7 @@ extension Controller {
 
     /// «Отложить»: this check goes to the end of the queue, the next one comes up.
     func postpone() {
-        guard let ticket = active, tickets.count > 1 else { return }
+        guard let ticket = active, tickets.count > 1, canLeaveWithMedia() else { return }
         ActionJournal.shared.record("hitl.postpone", request: ticket.id, outcome: "postponed", phone: fromPhone)
         keep()
         let file = queueDirectory.appendingPathComponent("\(ticket.id).json")
@@ -278,7 +281,7 @@ extension Controller {
 
     /// A click on a check in the queue: it comes up now, the order of the queue stays.
     func jump(to id: String) {
-        guard let ticket = tickets.first(where: { $0.id == id }), ticket.id != active?.id else { return }
+        guard let ticket = tickets.first(where: { $0.id == id }), ticket.id != active?.id, canLeaveWithMedia() else { return }
         keep()
         take(ticket)
         refreshChrome()
@@ -384,7 +387,7 @@ extension Controller {
     }
 
     func finish(how: String) {
-        guard let ticket = active else { return }
+        guard let ticket = active, canLeaveWithMedia() else { return }
         ActionJournal.shared.record("hitl.finish", request: ticket.id, outcome: "intent", phone: fromPhone)
         leaveNote()
         takeLivePageValues()

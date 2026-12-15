@@ -425,6 +425,84 @@ fn the_wheel_over_a_tall_page_scrolls_the_page_and_then_the_item() {
 // What he does in the window
 
 #[test]
+fn capture_buttons_require_a_specific_target() {
+    let case = Case::new("capture-target");
+    let id = case.queue(&["--title", "Привязка", "--check", "1. Действие"]);
+    let path = case.home.join("queue").join(format!("{id}.json"));
+    let mut ticket = read(&path);
+    let check = |ticket: &Value| {
+        std::fs::write(&path, ticket.to_string()).unwrap();
+        case.play(&[dump(&case, "screen.json")]);
+        strings(&case.seen("screen.json")["captureButtons"])
+    };
+    assert!(check(&ticket).is_empty());
+    ticket["bundleId"] = json!("example.test");
+    assert!(check(&ticket).is_empty());
+    ticket["capturePID"] = json!(123);
+    assert_eq!(check(&ticket)[0], "Снимок окна");
+    ticket["capturePID"] = Value::Null;
+    ticket["simulatorUDID"] = json!("12345678-1234-1234-1234-1234567890AB");
+    assert_eq!(check(&ticket), ["Снимок с симулятора", "Записать видео"]);
+}
+
+#[test]
+fn finder_movies_are_owned_previewed_and_removed_like_pictures() {
+    let case = Case::new("finder-movies");
+    let ticket = case.queue(&["--title", "Вложения", "--kind", "plan", "--check", "1. Экран"]);
+    let original = case.at("Screen recording.MP4");
+    let bytes = include_bytes!("window_support/clip.mp4");
+    std::fs::write(&original, bytes).unwrap();
+    let bad = case.at("bad.mov");
+    std::fs::write(&bad, b"not video").unwrap();
+    let image = case.at("blue.png");
+    one_colour(&image, [0, 0, 255]);
+    case.play(&[
+        format!("drop-file {}", original.display()), format!("paste-file {}", image.display()),
+        format!("drop-file {}", bad.display()), "open-shot 0".into(), dump(&case, "movie.json"),
+        format!("snap-look {}", case.at("playing.png").display()), "away".into(),
+        format!("paste-file {}", original.display()), dump(&case, "mixed.json"), "remote".into(),
+    ]);
+    let preview = case.seen("movie.json");
+    let shots = strings(&preview["marks"][0]["shots"]);
+    assert_eq!(shots.len(), 2);
+    assert!(shots[0].ends_with(".mp4") && shots[1].ends_with(".png"));
+    assert_eq!(preview["looking"], 0);
+    assert_eq!(preview["looked"][0], shots[0]);
+    assert_eq!(std::fs::read(&shots[0]).unwrap(), bytes);
+    assert!(std::fs::metadata(case.at("playing.png")).unwrap().len() > 1000);
+    let mixed = strings(&case.seen("mixed.json")["marks"][0]["shots"]);
+    assert_eq!(mixed.len(), 3);
+    assert_ne!(mixed[0], mixed[2]);
+    assert_eq!(read(&case.home.join("window/remote/state.json"))["marks"][0]["shots"], json!([mixed[1]]));
+    case.play(&["remove-shot 0".into(), "click Да".into(), "click Готово".into()]);
+    assert!(!Path::new(&shots[0]).exists());
+    assert_eq!(std::fs::read(&original).unwrap(), bytes);
+    let verdict = case.verdict(&ticket);
+    assert_eq!(strings(&verdict["results"][0]["shots"]), mixed[1..]);
+    let text = hitl::verdict::verdict_text(&verdict, false);
+    assert!(text.contains("Медиа к комментариям") && text.contains(&mixed[2]), "{text}");
+}
+
+#[test]
+fn stopping_a_recording_on_another_item_keeps_it_with_the_original_answer() {
+    let case = Case::new("recording");
+    let sync = case.phone_check("movie-phone");
+    let png = one_colour(&case.at("capture.png"), [10, 20, 30]);
+    let movie = include_bytes!("window_support/clip.mp4");
+    std::fs::write(case.at("capture.mp4"), movie).unwrap();
+    case.play(&["click Снимок с телефона".into(), "click Записать видео".into(),
+        "click Пункты › 2".into(), "click Стоп".into(), dump(&case, "stopped.json")]);
+    let after = case.seen("stopped.json");
+    assert_eq!(after["index"], 1);
+    let first = strings(&after["marks"][0]["shots"]);
+    assert_eq!(first.len(), 2);
+    assert_eq!(std::fs::read(&first[0]).unwrap(), png);
+    assert_eq!(std::fs::read(&first[1]).unwrap(), movie);
+    assert!(after["marks"][1]["shots"].is_null());
+    assert_eq!(strings(&read(&sync.join("mac.json"))["results"][0]["shots"]), first);
+}
+
+#[test]
 fn a_window_started_again_keeps_every_screenshot_of_an_item() {
     // The audit of 2026-10-16, A08: the next window numbered its shots from one again and wrote over the last one's.
     let case = Case::new("shots");

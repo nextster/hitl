@@ -93,6 +93,9 @@ struct Ticket: Codable {
     var screen: String?
     var device: String?
     var udid: String?
+    var simulatorUDID: String?
+    var capturePID: Int32?
+    var bundleId: String?
     var folder: String?
     var isOnPhone: Bool { screen == "iphone" }
     var isSyncedApp: Bool { screen == "iphone" || screen == "mac-app" }
@@ -314,7 +317,7 @@ let unclearKey = "0"
 let unclearNumber = -2
 let visualizeNumber = -3
 let visualizeKey = "-"
-/// Screenshots one comment can carry: as many as fit in a row under it.
+/// Pictures and movies one comment can carry.
 let mostShots = 4
 
 /// A line for ~/.conveyor/window/panel.log: what cannot be seen from outside the window.

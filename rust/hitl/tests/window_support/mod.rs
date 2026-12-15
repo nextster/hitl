@@ -175,6 +175,8 @@ impl Case {
         let mut command = Command::new(panel());
         self.configure_host(&mut command);
         command.env("CONVEYOR_WINDOW_SCRIPT", &script).env("CONVEYOR_COMMAND", HITL);
+        command.env("CONVEYOR_WINDOW_SHOT", self.at("capture.png"))
+            .env("CONVEYOR_WINDOW_VIDEO", self.at("capture.mp4"));
         if !screen.is_empty() {
             command.env("CONVEYOR_WINDOW_SCREEN", screen);
         }

@@ -15,6 +15,8 @@ extension Controller {
     //   focus       a click into the comment
     //   text TEXT   typed into the comment; \n is a line break
     //   paste PATH  ⌘V with that picture in the clipboard; paste-text TEXT the same with text.
+    //   paste-file PATH, drop-file PATH  Finder files from a private pasteboard
+    //   open-shot INDEX, remove-shot INDEX  the thumbnail and its cross, starting at zero
     //               Both use a clipboard of their own, never the user's.
     //   keyboard    from here on the window counts as having the keyboard
     //   away        another app comes forward, as by ⌘Tab
@@ -115,6 +117,7 @@ extension Controller {
         var carried: Bool
         var grips: [String]
         var onPhone: Bool
+        var captureButtons: [String]
         var from: String
         var trails: [String]
         /// The folder and the branch stand in the head, under the chat's name; folded into a line, they do not.
@@ -145,6 +148,10 @@ extension Controller {
     }
 
     private func nextStep() {
+        if importingMedia {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.nextStep() }
+            return
+        }
         guard !steps.isEmpty else { exit(0) }
         let parts = steps.removeFirst().split(separator: " ", maxSplits: 1).map(String.init)
         let argument = parts.count > 1 ? parts[1] : ""
@@ -195,15 +202,23 @@ extension Controller {
         case "click": click(argument)
         case "hover": hover(argument)
         case "text": note.text.insertText(argument.replacingOccurrences(of: "\\n", with: "\n"), replacementRange: note.text.selectedRange())
-        case "paste", "paste-text":
+        case "open-shot", "remove-shot":
+            if let i = Int(argument), shotsRow.arrangedSubviews.indices.contains(i),
+               let shot = shotsRow.arrangedSubviews[i] as? ShotView {
+                if parts.first == "open-shot" { shot.open?() } else { shot.remove?() }
+            }
+        case "paste", "paste-text", "paste-file", "drop-file":
             let board = NSPasteboard(name: NSPasteboard.Name("conveyor-window-script-\(getpid())"))
             board.clearContents()
-            if parts.first == "paste-text" {
+            if parts.first == "paste-file" || parts.first == "drop-file" {
+                board.writeObjects([URL(fileURLWithPath: argument) as NSURL])
+            } else if parts.first == "paste-text" {
                 board.setString(argument, forType: .string)
             } else if let data = try? Data(contentsOf: URL(fileURLWithPath: argument)) {
                 board.setData(data, forType: .png)
             }
-            paste(from: board)
+            if parts.first == "drop-file" { _ = backdrop.dropFiles?(board) }
+            else { paste(from: board) }
             board.releaseGlobally()
         case "keyboard":  // here, or «keyboard off»: gone elsewhere
             scriptedKeyboard = argument != "off"
@@ -360,6 +375,7 @@ extension Controller {
                          frame: [panel.frame.minX, panel.frame.minY, panel.frame.width, panel.frame.height].map { Double($0) },
                          screen: [stoodIn.minX, stoodIn.minY, stoodIn.width, stoodIn.height].map { Double($0) },
                          carried: carry != nil, grips: grips, onPhone: active?.isOnPhone == true,
+                         captureButtons: [phoneShot, recordVideo].filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title),
                          from: origin.from, trails: linkTaps.map(\.trail), originShown: !origin.isHiddenOrHasHiddenAncestor,
                          quietAnswers: answerRows.filter(\.quiet).map(\.title), doneReady: done.primary && done.isEnabled)
         try? JSONEncoder().encode(state).write(to: URL(fileURLWithPath: path))

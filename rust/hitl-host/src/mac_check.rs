@@ -1,4 +1,4 @@
-//! Run a manual Mac check in the same slot as Mac test installs, synchronizing `ConveyorCheck` with the `hitl` window.
+//! Run a manual check on a Mac or simulator, synchronizing `ConveyorCheck` with the `hitl` window.
 use hitl::{common, queue, submit, tell, verdict, window};
 use hitl_queues::{iphone, items, lines, mac_sync::MacSync};
 use serde_json::{Map, Value, json};
@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "hitl mac [PROJECT] [--scheme NAME] [--configuration NAME] [--tag TEXT] -- --title TEXT --about TEXT --check TEXT ... [-- <app args>]
-Builds via ios-run --mac, passes --ios-run-checklist when supported so ConveyorCheck overlays sync with the hitl window, and holds the shared Mac slot until finished or dropped.
+const USAGE: &str = "hitl mac [PROJECT] [--sim MODEL_OR_UDID] [--scheme NAME] [--configuration NAME] [--tag TEXT] -- --title TEXT --about TEXT --check TEXT ... [-- <app args>]
+Builds for Mac or the selected simulator, syncs ConveyorCheck actions and answers when supported, and holds the target's slot until finished or dropped.
 Keep this command alive, or launch it as a background job with a log.";
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -43,9 +43,12 @@ fn parse_build_args(args: &[String]) -> Result<(Vec<String>, Option<String>), St
     while position < args.len() {
         let arg = args[position].as_str();
         match arg {
-            "--scheme" | "--configuration" => {
+            "--scheme" | "--configuration" | "--sim" => {
                 if position + 1 >= args.len() || args[position + 1].starts_with('-') {
                     return Err("Missing build option value.".into());
+                }
+                if arg == "--sim" && (args[position + 1].trim().is_empty() || out.iter().any(|v| v == "--sim")) {
+                    return Err("Specify one simulator with --sim MODEL_OR_UDID.".into());
                 }
                 out.push(args[position].clone());
                 out.push(args[position + 1].clone());
@@ -66,7 +69,7 @@ fn parse_build_args(args: &[String]) -> Result<(Vec<String>, Option<String>), St
                 project = true;
                 position += 1;
             }
-            _ => return Err("Use only a project path, --scheme, --configuration and --tag before the separator.".into()),
+            _ => return Err("Use only a project path, --sim, --scheme, --configuration and --tag before the separator.".into()),
         }
     }
     Ok((out, tag))
@@ -248,25 +251,6 @@ fn run_captured_with_lease(mut command: Command, lease: Option<(&lines::Line, i6
     Ok((status.code().unwrap_or(1), String::from_utf8_lossy(&bytes).to_string()))
 }
 
-fn run_inherited_with_lease(mut command: Command, lease: (&lines::Line, i64)) -> Result<i32, String> {
-    command.stdin(Stdio::null());
-    let mut child = command.spawn().map_err(|error| format!("ios-run: {error}"))?;
-    let mut last_beat = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.code().unwrap_or(1)),
-            Ok(None) => {
-                if last_beat.elapsed() >= Duration::from_secs(1) {
-                    lease.0.beat(lease.1);
-                    last_beat = Instant::now();
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(error) => return Err(format!("ios-run: {error}")),
-        }
-    }
-}
-
 fn build_checklist_ticket(ticket: &Value, product: &Value, fields: &[AppItemFields], has_explicit_tag: bool) -> Value {
     let product_tag = product.get("tag").and_then(Value::as_str).unwrap_or("");
     let ticket_tag = common::text_of(ticket, "tag");
@@ -324,8 +308,10 @@ pub fn run(args: &[String]) -> i32 {
         return submit::refuse("ios-run.sh was not found.");
     };
 
+    let sim = parsed_mac.build_args.iter().position(|arg| arg == "--sim");
     let mut build_cmd = Command::new(&program);
-    build_cmd.args(["--mac", "--build-only"]).args(&parsed_mac.build_args);
+    if sim.is_none() { build_cmd.arg("--mac"); }
+    build_cmd.arg("--build-only").args(&parsed_mac.build_args);
     apply_tag_prefix(&mut build_cmd);
     let (build_code, build_stdout) = match run_captured_with_lease(build_cmd, None) {
         Ok(result) => result,
@@ -352,6 +338,27 @@ pub fn run(args: &[String]) -> i32 {
 
     let environment = common::env();
     let mut ticket = submit::build_ticket(parsed);
+    let mut run_cmd = Command::new(&program);
+    let line = if let Some(index) = sim {
+        let Some(product) = &product else { return submit::refuse("No simulator product."); };
+        let udid = common::text_of(product, "deviceId");
+        if !common::text_of(product, "target").eq_ignore_ascii_case("simulator")
+            || bundle_id.is_none() || udid.is_empty() || udid.starts_with('-') || !udid.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        {
+            return submit::refuse("The build did not identify a simulator.");
+        }
+        ticket["simulatorUDID"] = json!(udid);
+        ticket["device"] = product["deviceName"].clone();
+        ticket["kindTitle"] = json!("на симуляторе");
+        let mut args = parsed_mac.build_args.clone();
+        args[index + 1] = udid.to_string();
+        run_cmd.args(args).args(["--launch-only", "--bundle-id", common::text_of(product, "bundleId")]);
+        lines::simulator(udid)
+    } else {
+        run_cmd.args(["--mac", "--run"]).args(&parsed_mac.build_args);
+        lines::mac_tests()
+    };
+    apply_tag_prefix(&mut run_cmd);
     if let Some(product_ref) = &product {
         if let Some(map) = ticket.as_object_mut() {
             for (product_key, ticket_key) in [("project", "project"), ("branch", "branch"), ("commit", "commit")] {
@@ -373,13 +380,12 @@ pub fn run(args: &[String]) -> i32 {
     let chat = common::chat_title(&environment);
     let title = common::text_of(&ticket, "title").to_string();
     let pid = i64::from(std::process::id());
-    let line = lines::mac_tests();
     let turn = line.wait_turn(
         pid,
         if tag.is_empty() { &chat } else { &tag },
         &title,
         false,
-        "Ручная проверка и тесты используют один слот на Маке.",
+        if sim.is_some() { "Симулятор уже занят проверкой." } else { "Ручная проверка и тесты используют один слот на Маке." },
         "",
     );
     if turn != 0 {
@@ -392,14 +398,26 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let lease = Lease(line, pid);
+    if sim.is_some() {
+        let Some(app) = &app_path else { return submit::refuse("No app to install on the simulator."); };
+        let mut install = Command::new("xcrun");
+        install.args(["simctl", "install", common::text_of(&ticket, "simulatorUDID")]).arg(app);
+        match run_captured_with_lease(install, Some((&lease.0, pid))) {
+            Ok((0, _)) => {}
+            Ok((code, _)) => return code,
+            Err(error) => return submit::refuse(&error),
+        }
+    }
 
     if supports_checklist {
-        if let (Some(product_ref), Some(app_path), Some(bundle_id)) = (&product, app_path, bundle_id) {
+        if let (Some(product_ref), Some(app_path), Some(bundle_id)) = (&product, app_path, &bundle_id) {
             let sync_folder = common::home().join("mac-sync").join(&id);
             if let Some(map) = ticket.as_object_mut() {
                 map.insert("screen".into(), json!("mac-app"));
-                map.insert("device".into(), json!("Mac"));
-                map.insert("kindTitle".into(), json!("на Маке"));
+                if sim.is_none() {
+                    map.insert("device".into(), json!("Mac"));
+                    map.insert("kindTitle".into(), json!("на Маке"));
+                }
                 map.insert("folder".into(), json!(sync_folder.display().to_string()));
                 map.insert("bundleId".into(), json!(bundle_id));
                 map.insert("overlay".into(), json!(true));
@@ -413,7 +431,7 @@ pub fn run(args: &[String]) -> i32 {
                 .unwrap_or_else(|| PathBuf::from(&program))
                 .parent()
                 .map(|dir| dir.join("ios-run-mac.swift"))
-                .filter(|path| path.is_file());
+                .filter(|path| sim.is_none() && path.is_file());
 
             let mut launch_args: Vec<String> = Vec::new();
             if !launch_tag.is_empty() {
@@ -430,16 +448,11 @@ pub fn run(args: &[String]) -> i32 {
                     return submit::refuse("Could not resolve Mac wrapper path.");
                 };
                 let mut cmd = Command::new("swift");
-                cmd.arg(launcher).arg(&app_path).arg(wrapper).arg(&bundle_id).args(&launch_args);
+                cmd.arg(launcher).arg(&app_path).arg(wrapper).arg(bundle_id).args(&launch_args);
                 cmd
             } else {
-                let mut cmd = Command::new(&program);
-                cmd.args(["--mac", "--run"])
-                    .args(&parsed_mac.build_args)
-                    .arg("--")
-                    .args(&launch_args);
-                apply_tag_prefix(&mut cmd);
-                cmd
+                run_cmd.args(["--tag", "", "--"]).args(&launch_args);
+                run_cmd
             };
 
             let (launch_code, launch_stdout) = match run_captured_with_lease(launch_cmd, Some((&lease.0, pid))) {
@@ -452,7 +465,19 @@ pub fn run(args: &[String]) -> i32 {
             if launch_code != 0 {
                 return launch_code;
             }
-            let launched_pid = parse_launched_pid(&launch_stdout);
+            let mut sync = if sim.is_some() {
+                let container = Command::new("xcrun").args(["simctl", "get_app_container",
+                    common::text_of(&ticket, "simulatorUDID"), bundle_id, "data"]).output();
+                let dir = container.ok().filter(|out| out.status.success())
+                    .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+                    .filter(|path| path.is_absolute() && path.is_dir());
+                let Some(dir) = dir else { return submit::refuse("Could not find the app container on the selected simulator."); };
+                MacSync::for_simulator(ticket.clone(), sync_folder, dir)
+            } else {
+                let launched_pid = parse_launched_pid(&launch_stdout);
+                ticket["capturePID"] = json!(launched_pid);
+                MacSync::new(ticket.clone(), sync_folder, bundle_id.clone(), launched_pid)
+            };
 
             queue::prepare();
             submit::write_ticket(&ticket);
@@ -466,7 +491,6 @@ pub fn run(args: &[String]) -> i32 {
             let filename = format!("{id}.json");
             let done_path = window::done_folder().join(&filename);
             let queue_path = window::queue_folder().join(&filename);
-            let mut sync = MacSync::new(ticket, sync_folder, bundle_id, launched_pid);
             let mut last_beat = Instant::now();
             loop {
                 if let Some(result) = sync.step() {
@@ -488,18 +512,20 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let mut run_cmd = Command::new(&program);
-    run_cmd.args(["--mac", "--run"]).args(&parsed_mac.build_args);
     if !parsed_mac.extra_app_args.is_empty() {
         run_cmd.arg("--").args(&parsed_mac.extra_app_args);
     }
-    apply_tag_prefix(&mut run_cmd);
-    let run_code = match run_inherited_with_lease(run_cmd, (&lease.0, pid)) {
-        Ok(code) => code,
+    let (run_code, stdout) = match run_captured_with_lease(run_cmd, Some((&lease.0, pid))) {
+        Ok(result) => result,
         Err(error) => return submit::refuse(&error),
     };
+    print!("{stdout}");
     if run_code != 0 {
         return run_code;
+    }
+    if sim.is_none() {
+        ticket["capturePID"] = json!(parse_launched_pid(&stdout));
+        ticket["bundleId"] = json!(bundle_id);
     }
 
     queue::prepare();
@@ -534,6 +560,13 @@ mod tests {
 
     fn vecs(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn a_simulator_must_be_selected_unambiguously() {
+        for args in [&["--sim", ""][..], &["--sim", "One", "--sim", "Two"], &["--sim"]] {
+            assert!(parse_build_args(&vecs(args)).is_err());
+        }
     }
 
     #[test]

@@ -169,8 +169,8 @@ pub const USAGE: &str = r#"Usage:
 
 A text over its limit is refused: split it into more items. A chat named
 «team/NN · …» (or the old «r/NN · …») gets a button that opens its task note in Obsidian. The command waits
-until the check is ended in the window and prints the verdict; screenshots
-pasted into a comment come as file paths to open. Exit codes: 0 a verdict,
+until the check is ended in the window and prints the verdict. Pictures and
+videos attached to comments come as file paths to open. Exit codes: 0 a verdict,
 whatever the answers; 2 the check was dropped; 64 a refused call; 75 queued
 with --no-wait.
 

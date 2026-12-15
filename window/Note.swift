@@ -4,6 +4,23 @@ import AppKit
 
 /// The comment's text: a plain text view with a placeholder.
 final class NoteText: NSTextView {
+    var dropFiles: ((NSPasteboard) -> Bool)?
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.fileURL] + super.acceptableDragTypes }
+
+    override func dragOperation(for dragInfo: NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
+        if !Media.files(on: dragInfo.draggingPasteboard).isEmpty { return .copy }
+        return super.dragOperation(for: dragInfo, type: type)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        !Media.files(on: sender.draggingPasteboard).isEmpty || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !Media.files(on: sender.draggingPasteboard).isEmpty { return dropFiles?(sender.draggingPasteboard) ?? false }
+        return super.performDragOperation(sender)
+    }
+
     var placeholder = ""
     var willEdit: (() -> Void)?
     var focusChanged: (() -> Void)?
@@ -122,16 +139,24 @@ final class NoteView: NSView, NSTextViewDelegate {
     }
 }
 
-/// A screenshot under the comment: a click looks at it closer, the cross takes it away.
+/// A comment attachment. A click opens it, the cross takes it away.
 final class ShotView: NSView {
-    private let image: NSImage?
+    private var image: NSImage?
+    private let movie: Bool
     private let cross = NSButton(title: "", target: nil, action: nil)
     var open: (() -> Void)?
     var remove: (() -> Void)?
 
     init(path: String) {
-        image = NSImage(contentsOfFile: path)
+        movie = Media.isMovie(URL(fileURLWithPath: path))
+        image = movie ? nil : NSImage(contentsOfFile: path)
         super.init(frame: NSRect(x: 0, y: 0, width: 96, height: 60))
+        if movie {
+            Task { [weak self] in
+                self?.image = await Media.poster(for: URL(fileURLWithPath: path))
+                self?.needsDisplay = true
+            }
+        }
         translatesAutoresizingMaskIntoConstraints = false
         cross.isBordered = false
         cross.attributedTitle = NSAttributedString(string: "✕", attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .bold),
@@ -139,10 +164,12 @@ final class ShotView: NSView {
         cross.refusesFirstResponder = true
         cross.target = self
         cross.action = #selector(crossed)
-        cross.toolTip = "Убрать снимок"
+        cross.toolTip = movie ? "Убрать видео" : "Убрать снимок"
+        cross.setAccessibilityLabel(cross.toolTip)
         cross.translatesAutoresizingMaskIntoConstraints = false
         addSubview(cross)
-        toolTip = "Показать крупно"
+        toolTip = movie ? "Воспроизвести видео" : "Показать крупно"
+        setAccessibilityLabel(toolTip)
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 96), heightAnchor.constraint(equalToConstant: 60),
             cross.topAnchor.constraint(equalTo: topAnchor, constant: 3), cross.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3),
@@ -175,6 +202,18 @@ final class ShotView: NSView {
         }
         Ink.keyEdge.setStroke()
         shape.stroke()
+        if movie {
+            let badge = NSRect(x: bounds.midX - 11, y: bounds.midY - 11, width: 22, height: 22)
+            NSColor.black.withAlphaComponent(0.65).setFill()
+            NSBezierPath(ovalIn: badge).fill()
+            let play = NSBezierPath()
+            play.move(to: NSPoint(x: bounds.midX - 3, y: bounds.midY - 5))
+            play.line(to: NSPoint(x: bounds.midX + 5, y: bounds.midY))
+            play.line(to: NSPoint(x: bounds.midX - 3, y: bounds.midY + 5))
+            play.close()
+            NSColor.white.setFill()
+            play.fill()
+        }
         NSColor.black.withAlphaComponent(0.6).setFill()
         NSBezierPath(ovalIn: cross.frame).fill()
     }

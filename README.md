@@ -24,6 +24,12 @@ hitl check --kind question --title "Editor behavior" \
 
 A result records the decision and the reviewed commit. The calling agent handles subsequent repository actions.
 
+Drag images and MP4, MOV or M4V files from Finder into the window, or paste them with ⌘V. Each comment holds up to four attachments. Click a thumbnail to see the picture or play the movie, use the arrow keys to move between files and press Esc to close. HITL keeps its own copies and includes their paths in the verdict.
+
+Checks linked to an iPhone, simulator or Mac app have capture buttons under the comment. Use ⌘S for a screenshot. Start a video and click **Стоп** to attach it to the item where you started. On Mac, HITL uses only the launched app's window. Window capture requires Screen Recording permission and recording video of a Mac window requires macOS 15 or later. iPhone video uses Xcode's `device capture screenrecording` command.
+
+Run `hitl mac [PROJECT] --sim MODEL_OR_UDID -- --title … --about … --check …` to check a simulator build. Omit `--sim` for a Mac build. Apps using ConveyorCheck can expose the same `--check-setup`, `--check-button` and `--check-link` actions on either target as on iPhone.
+
 ## iPhone
 
 The host exposes two related workflows:

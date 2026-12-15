@@ -337,6 +337,14 @@ fn is_plain(entry: &Value) -> bool {
 // --------------------------------------------------------------------------
 // The verdict as the chat reads it
 
+pub fn attachment_heading(shots: &[(String, String)]) -> &'static str {
+    if shots.iter().all(|(_, path)| path.ends_with(".png")) {
+        "Снимки экрана к комментариям, открой файлы:"
+    } else {
+        "Медиа к комментариям, открой файлы:"
+    }
+}
+
 /// The verdict as the chat reads it; `compact` for a message into a chat (check.verdict_text).
 pub fn verdict_text(verdict: &Value, compact: bool) -> String {
     let results = results(verdict);
@@ -410,7 +418,7 @@ pub fn verdict_text(verdict: &Value, compact: bool) -> String {
             })
             .collect();
         if !shots.is_empty() {
-            lines.extend([String::new(), "Снимки экрана к комментариям, открой файлы:".into()]);
+            lines.extend([String::new(), attachment_heading(&shots).into()]);
             lines.extend(shots.iter().map(|(label, shot)| format!("{label}. {shot}")));
         }
         // He may have ended it in the app on the phone, which shows the window's queue, or in the Mac app: the same answer, said where.
@@ -418,6 +426,8 @@ pub fn verdict_text(verdict: &Value, compact: bool) -> String {
             "в приложении «Конвейер» на телефоне"
         } else if is(verdict.get("endedOn"), "mac-app") {
             "в приложении на Маке"
+        } else if is(verdict.get("endedOn"), "simulator") {
+            "в приложении на симуляторе"
         } else {
             "в окне на Маке"
         };

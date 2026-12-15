@@ -24,6 +24,16 @@ final class KeyPanel: NSPanel {
 /// The panel itself: a dark rounded sheet with the action bar along its bottom. On the whole
 /// screen it is the page: square, edge to edge, with the strip of the list at its left.
 final class Backdrop: NSView {
+    var dropFiles: ((NSPasteboard) -> Bool)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Media.files(on: sender.draggingPasteboard).isEmpty ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropFiles?(sender.draggingPasteboard) ?? false
+    }
+
     /// The action bar along the bottom; folded, the window has none.
     var bar: CGFloat = barHeight { didSet { needsDisplay = true } }
     /// Where the hairline under the head runs, from the bottom; folded, there is none.

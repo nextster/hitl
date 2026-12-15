@@ -67,7 +67,13 @@ extension Controller {
         for ticket in tickets {
             AppMark.keep(agent: ticket.agent ?? "", provider: ticket.provider ?? "", bundle: ticket.appBundle ?? "", in: remoteIcons)
         }
-        var state = RemoteState(seq: 0, pid: getpid(), active: active?.id, index: index, marks: active == nil ? [] : marks,
+        // The companion's picture requests load whole images. Keep movies on the Mac for playback and delivery.
+        let remoteMarks = marks.map { mark in
+            var copy = mark
+            copy.shots = mark.shots?.filter { !Media.isMovie(URL(fileURLWithPath: $0)) }
+            return copy
+        }
+        var state = RemoteState(seq: 0, pid: getpid(), active: active?.id, index: index, marks: active == nil ? [] : remoteMarks,
                                 order: tickets.map(\.id),
                                 // The check on the window has its answers above; one he only looked into has none to count.
                                 kept: kept.filter { $0.key != active?.id }

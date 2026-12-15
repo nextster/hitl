@@ -44,9 +44,14 @@ for arg in "$@"; do
 done
 printf '%s\n' "$@" >> "{log}"
 if [[ "$mode" == "build" ]]; then
+  if [[ " $* " == *" --sim "* ]]; then
+    printf '{{"app":"%s","bundleId":"dev.example.maccheck","target":"Simulator","deviceId":"12345678-1234-1234-1234-1234567890AB","deviceName":"Test Phone","project":"%s","tag":"sim"}}\n' "{app}" "{proj}"
+    exit 0
+  fi
   printf '{{"app":"%s","bundleId":"dev.example.maccheck","target":"Mac","deviceId":"Designed for iPad","deviceName":"My Mac","coreDeviceId":"","project":"%s","scheme":"Demo","configuration":"Debug","branch":"feat","commit":"abc123","tag":"r/mac · feat"}}\n' "{app}" "{proj}"
   exit 0
 fi
+if [[ "$mode" == "run" ]]; then echo 'Launched dev.example.maccheck on Mac, PID 12345'; fi
 exit 0
 "#,
         app = app_dir.display(),
@@ -66,6 +71,7 @@ fn spawn_hitl_mac(home: &Path, container: &Path, ios_run: &Path, args: &[&str]) 
         cmd.env_remove(key);
     }
     cmd.env("HITL_HOME", home)
+        .env("PATH", format!("{}:{}", ios_run.parent().unwrap().display(), std::env::var("PATH").unwrap()))
         .env("CONVEYOR_HOME", home)
         .env("HITL_TOOL", "hitl-host")
         .env("HITL_ROOT", &root)
@@ -181,6 +187,7 @@ fn synced_mac_check_finishes_from_app_and_syncs_both_ways() {
     assert_eq!(ticket["device"], "Mac");
     assert_eq!(ticket["kindTitle"], "на Маке");
     assert_eq!(ticket["bundleId"], "dev.example.maccheck");
+    assert_eq!(ticket["capturePID"], 12345);
 
     let logged: Vec<String> = std::fs::read_to_string(&args_log).unwrap().lines().map(str::to_string).collect();
     let payload_pos = logged.iter().position(|arg| arg == "--ios-run-checklist").expect("checklist arg");
@@ -306,6 +313,63 @@ fn synced_mac_check_finishes_from_window_rework() {
 }
 
 #[test]
+fn simulator_actions_and_capture_use_the_resolved_device_not_the_mac_container() {
+    let root = temp_dir("simulator");
+    let home = root.join("home");
+    let sim = root.join("sim/Library/Application Support/ios-run");
+    let mac = root.join("mac");
+    let ios_run = root.join("ios-run.sh");
+    let app = root.join("Demo.app");
+    let args = root.join("args");
+    let xcrun = root.join("xcrun");
+    std::fs::create_dir_all(&sim).unwrap();
+    write_fake_app(&app, true);
+    write_fake_ios_run(&ios_run, &app, &root, &args);
+    std::fs::write(&xcrun, r#"#!/bin/sh
+set -eu
+test "$1" = simctl && test "$3" = 12345678-1234-1234-1234-1234567890AB || exit 92
+case "$2" in
+    install) test -d "$4" ;;
+    get_app_container) test "$4 $5" = "dev.example.maccheck data"; echo "$(dirname "$0")/sim" ;;
+    *) exit 93 ;;
+esac
+"#).unwrap();
+    std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = spawn_hitl_mac(&home, &mac, &ios_run, &[
+        "--sim", "Test Phone", "--", "--title", "Экран", "--about", "Проверяю действия на симуляторе.",
+        "--check", "1. Сбросить", "--check-button", "reset",
+    ]);
+    let (id, ticket) = wait_until(Duration::from_secs(10), || {
+        std::fs::read_dir(home.join("queue")).ok()?.flatten().next()?;
+        Some(single_queued_ticket(&home))
+    });
+    assert_eq!(ticket["simulatorUDID"], "12345678-1234-1234-1234-1234567890AB");
+    assert!(ticket["capturePID"].is_null());
+    assert_eq!(ticket["device"], "Test Phone");
+    let argv = std::fs::read_to_string(args).unwrap();
+    assert!(!argv.contains("--mac") && argv.contains("--ios-run-checklist"));
+    assert!(argv.contains("--sim\n12345678-1234-1234-1234-1234567890AB\n--launch-only"), "{argv}");
+    let sync = home.join("mac-sync").join(&id);
+    let read = |file: PathBuf| serde_json::from_slice::<Value>(&std::fs::read(file).ok()?).ok();
+    let report = json!({"id": id, "offers": [{"label": "1", "actions": [{"id": "reset", "title": "Сбросить", "kind": "action"}]}]});
+    std::fs::write(sim.join("check.json"), report.to_string()).unwrap();
+    wait_until(Duration::from_secs(5), || (read(sync.join("phone.json"))?["offers"] == report["offers"]).then_some(()));
+    std::fs::write(sync.join("mac.json"), json!({
+        "id": id, "run": {"label": "1", "action": "reset", "at": 1.0},
+        "results": [{"label": "1", "shots": ["/tmp/video.mp4"]}]
+    }).to_string()).unwrap();
+    wait_until(Duration::from_secs(5), || (read(sim.join("host.json"))?["run"]["action"] == "reset").then_some(()));
+    assert!(!mac.exists());
+    std::fs::write(sim.join("check.json"), json!({"id": id, "finishedAt": "2026-12-10T10:16:00Z",
+        "results": [{"label": "1", "state": "ok", "at": 2.0}]}).to_string()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1. /tmp/video.mp4"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("в приложении на симуляторе"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn mac_check_falls_back_when_binary_lacks_checklist_support() {
     let root = temp_dir("fallback");
     let home = root.join("home");
@@ -328,6 +392,8 @@ fn mac_check_falls_back_when_binary_lacks_checklist_support() {
         has_one.then(|| single_queued_ticket(&home))
     });
     assert_eq!(ticket["screen"], "mac");
+    assert_eq!(ticket["capturePID"], 12345);
+    assert_eq!(ticket["bundleId"], "dev.example.maccheck");
     let logged = std::fs::read_to_string(&args_log).unwrap();
     assert!(!logged.contains("--ios-run-checklist"), "{logged}");
     assert!(logged.contains("--legacy-arg"), "{logged}");

@@ -15,6 +15,7 @@ const CONVEYOR_TESTS_FOLDER: &str = "conveyor-tests";
 enum Kind {
     /// Test runs of an iOS app on this Mac (Python's `MacTests`).
     MacTests,
+    Simulator,
     /// Full runs of `hitl test` (`ConveyorTests`).
     ConveyorTests,
 }
@@ -147,6 +148,10 @@ pub struct Line {
 /// test host.
 pub fn mac_tests() -> Line {
     Line::new(MAC_TESTS_FOLDER, Kind::MacTests, mac_test_limit_seconds(), 1, Some(mac_test_processes))
+}
+
+pub fn simulator(udid: &str) -> Line {
+    Line::new(&format!("sim-{udid}"), Kind::Simulator, mac_test_limit_seconds(), 1, None)
 }
 
 /// Full runs of `hitl test`, folder `conveyor-tests`. A run starts every suite at once, some twenty processes:
@@ -335,6 +340,7 @@ impl Line {
         let title = if title.is_empty() {
             own = match self.kind {
                 Kind::MacTests => "Тесты на Маке (по одному прогону)".to_string(),
+                Kind::Simulator => "Проверки на симуляторе".to_string(),
                 Kind::ConveyorTests if self.slots == 1 => "Полные тесты hitl (по одному прогону)".to_string(),
                 Kind::ConveyorTests => format!("Полные тесты hitl (по {} сразу)", self.slots),
             };

@@ -1,12 +1,11 @@
-// The comment of an item: its screenshots, getting into it and out, what ⌘V puts there.
+// The comment of an item and the pictures and movies attached to it.
 
 import AppKit
-import UniformTypeIdentifiers
 
 extension Controller {
-    /// The screenshots of this item's comment, in a row under it.
     func showShots() {
         shotsRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard let ticket = active, marks.indices.contains(index) else { return }
         let shots = marks[index].shots ?? []
         for (number, path) in shots.enumerated() {
             let shot = ShotView(path: path)
@@ -14,59 +13,72 @@ extension Controller {
             shot.remove = { [weak self] in self?.removeShot(number) }
             shotsRow.addArrangedSubview(shot)
         }
-        let onPhone = active?.isOnPhone == true
-        if onPhone {
-            phoneShot.key = "⌘S"
-            phoneShot.title = takingShot ? "Снимаю телефон…" : "Снимок с телефона"
-            phoneShot.isEnabled = !takingShot && shots.count < mostShots
-            phoneShot.press = { [weak self] in self?.takePhoneShot() }
-            shotsRow.addArrangedSubview(phoneShot)
+        let target = ticket.captureTarget
+        let ready = capture == nil && !importingMedia && shots.count < mostShots
+        phoneShot.isHidden = target == nil
+        phoneShot.title = capture?.video == false ? "Снимаю…" : target?.title ?? "Снимок"
+        phoneShot.isEnabled = ready
+        phoneShot.setAccessibilityLabel(phoneShot.title)
+        recordVideo.isHidden = target?.canRecord != true
+        let recording = capture?.video == true
+        recordVideo.title = recording ? (capture?.stopping == true ? "Сохраняю…" : "Стоп") : "Записать видео"
+        recordVideo.symbol = recording ? "stop.circle.fill" : "video"
+        recordVideo.color = recording ? Ink.no : Ink.link
+        recordVideo.isEnabled = ready || (recording && capture?.stopping == false)
+        recordVideo.setAccessibilityLabel(recordVideo.title)
+        if let capture, recording, capture.item != index {
+            recordVideo.trail = "Пункт \(marks[capture.item].label)"
+        } else {
+            recordVideo.trail = ""
         }
-        shown[ObjectIdentifier(shotsRow)] = !shots.isEmpty || onPhone
+        mediaStatus.isHidden = mediaStatus.stringValue.isEmpty
+        shown[ObjectIdentifier(captureRow)] = target != nil || !mediaStatus.isHidden
+        shown[ObjectIdentifier(shotsRow)] = !shots.isEmpty
         arrange()
     }
 
-    /// The phone's screen as it is now goes under the comment: «кнопка в окне: Мак сам снимает телефон».
-    func takePhoneShot() {
-        guard let ticket = active, ticket.isOnPhone, let udid = ticket.udid, !takingShot,
-              (marks[index].shots ?? []).count < mostShots else { return }
-        let id = ticket.id, item = index
-        func took(_ data: Data?) {
-            takingShot = false
-            // He may have gone on to another item meanwhile: the picture is of what was on the phone for this one.
-            if active?.id == id, index == item, let data, let picture = png(from: data) {
-                attach(picture)
-            } else {
-                if data == nil { NSSound.beep() }
-                showShots()
-                layout()
-            }
-        }
-        if let shotStandIn {
-            took(try? Data(contentsOf: URL(fileURLWithPath: shotStandIn)))
+    func takeScreen(video: Bool) {
+        if video, let capture, capture.video {
+            capture.stop()
+            showShots()
+            layout()
             return
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("hitl-phone-\(getpid())-\(Int(Date().timeIntervalSince1970 * 1000)).png")
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        capture.arguments = ["devicectl", "device", "capture", "screenshot", "--device", udid, "--destination", file.path]
-        capture.standardOutput = FileHandle.nullDevice
-        capture.standardError = FileHandle.nullDevice
-        capture.terminationHandler = { _ in
-            DispatchQueue.main.async {
-                let data = try? Data(contentsOf: file)
-                try? FileManager.default.removeItem(at: file)
-                took(data)
+        guard let ticket = active, let target = ticket.captureTarget, !video || target.canRecord, capture == nil, !importingMedia,
+              (marks[index].shots ?? []).count < mostShots else { return }
+        let item = index
+        let session = ScreenCapture(target: target, ticket: ticket.id, item: item, video: video)
+        capture = session
+        mediaStatus.stringValue = ""
+        showShots()
+        layout()
+        session.start { [weak self, weak session] file, error in
+            guard let self, let session, self.capture === session else { return }
+            self.capture = nil
+            guard self.active?.id == ticket.id else { return }
+            if let file {
+                self.importFiles([file], at: item, captured: true)
+            } else {
+                self.mediaError(error ?? "Не удалось снять экран")
             }
         }
-        takingShot = true
+    }
+
+    private func mediaError(_ message: String) {
+        mediaStatus.stringValue = message
+        NSSound.beep()
         showShots()
-        do { try ActionJournal.shared.launch(capture, purpose: "phone_screenshot", request: id) } catch { return took(nil) }
-        // A phone that does not answer does not keep «Снимаю телефон…» for good: the capture is ended, and the
-        // button is his again (H10b).
-        DispatchQueue.main.asyncAfter(deadline: .now() + phoneShotSeconds) {
-            if capture.isRunning { capture.terminate() }
+        layout()
+    }
+
+    /// The file must be in the answer before the queue sends it or switches to another check.
+    func canLeaveWithMedia() -> Bool {
+        guard capture == nil && !importingMedia else {
+            if capture?.video == true { takeScreen(video: true) }
+            else { NSSound.beep() }
+            return false
         }
+        return true
     }
 
     /// Makes this app the active one while the comment field has focus so dictation tools
@@ -106,73 +118,79 @@ extension Controller {
         saveAnswers()  // every letter: a comment half written is his too
     }
 
-    // MARK: Pasting
-
-    /// ⌘V: a screenshot from the clipboard goes under the comment, text goes into it.
     func paste(from board: NSPasteboard) {
         guard active != nil else { return }
-        let files = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        if !files.isEmpty {
-            // Files copied in Finder: the pictures among them, and nothing else of what Finder puts beside.
-            let pictures = files.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
-            if pictures.isEmpty { NSSound.beep() }
-            for file in pictures { if let data = try? Data(contentsOf: file), let picture = png(from: data) { attach(picture) } }
-        } else if let data = board.data(forType: .png) ?? board.data(forType: .tiff), let picture = png(from: data) {
-            attach(picture)
+        if board.types?.contains(.fileURL) == true {
+            if !attachFiles(from: board) { NSSound.beep() }
+        } else if let data = board.data(forType: .png) ?? board.data(forType: .tiff), let picture = Media.png(data) {
+            guard capture == nil, !importingMedia, attach(.picture(picture), at: index) else { return NSSound.beep() }
+            mediaStatus.stringValue = ""
+            showShots()
+            layout()
         } else if let text = board.string(forType: .string) {
             if !isEditingNote { focusNote() }
             note.text.insertText(text, replacementRange: note.text.selectedRange())
         }
     }
 
-    private func png(from data: Data) -> Data? {
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return data }
-        guard let image = NSImage(data: data), let tiff = image.tiffRepresentation else { return nil }
-        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    func attachFiles(from board: NSPasteboard) -> Bool {
+        guard active != nil, capture == nil, !importingMedia else { return false }
+        let files = Media.files(on: board)
+        guard !files.isEmpty else { return false }
+        importFiles(files, at: index, captured: false)
+        return true
     }
 
-    private func attach(_ picture: Data) {
-        guard let ticket = active else { return }
-        var shots = marks[index].shots ?? []
-        guard shots.count < mostShots else {
-            NSSound.beep()
-            return
-        }
-        guard let file = keepShot(picture, ticket: ticket.id, item: index + 1) else {
-            NSSound.beep()
-            return
-        }
-        shots.append(file.path)
-        marks[index].shots = shots
-        saveAnswers()  // a picture is his answer too: a window started again finds it
-        tellPhone()
+    private func importFiles(_ files: [URL], at item: Int, captured: Bool) {
+        guard let id = active?.id else { return }
+        importingMedia = true
+        mediaStatus.stringValue = ""
         showShots()
         layout()
+        Task { @MainActor in
+            var error: String?
+            for file in files {
+                defer { if captured { try? FileManager.default.removeItem(at: file) } }
+                guard active?.id == id else { break }
+                guard (marks[item].shots ?? []).count < mostShots else {
+                    error = "До четырёх вложений"
+                    break
+                }
+                guard let media = await Media.read(file) else {
+                    error = "Не удалось прочитать файл"
+                    continue
+                }
+                guard active?.id == id, attach(media, at: item) else {
+                    if case .movie(let temp) = media { try? FileManager.default.removeItem(at: temp) }
+                    error = "Не удалось добавить файл"
+                    continue
+                }
+            }
+            importingMedia = false
+            if active?.id == id, let error { return mediaError(error) }
+            showShots()
+            layout()
+        }
     }
 
-    /// The picture under a name no other file has: the number of this window's shots begins at nought again with
-    /// every window, and a restarted one wrote its first picture over one of the last window's (the audit of
-    /// 2026-10-16, A08). Written aside first, then linked in, which fails rather than replaces.
-    private func keepShot(_ picture: Data, ticket: String, item: Int) -> URL? {
-        try? FileManager.default.createDirectory(at: shotsDirectory, withIntermediateDirectories: true)
-        let aside = shotsDirectory.appendingPathComponent(".\(UUID().uuidString).png")
-        guard (try? picture.write(to: aside, options: .atomic)) != nil else { return nil }
-        defer { try? FileManager.default.removeItem(at: aside) }
-        for number in (shotNumber + 1)...(shotNumber + 1000) {
-            let file = shotsDirectory.appendingPathComponent("\(ticket)-\(item)-\(number).png")
-            if link(aside.path, file.path) == 0 {
-                shotNumber = number
-                return file
-            }
-            if errno != EEXIST { return nil }
-        }
-        return nil
+    private func attach(_ media: Media, at item: Int) -> Bool {
+        guard let ticket = active, marks.indices.contains(item) else { return false }
+        var shots = marks[item].shots ?? []
+        guard shots.count < mostShots,
+              let file = media.save(ticket: ticket.id, item: item + 1, counter: &shotNumber) else { return false }
+        shots.append(file.path)
+        marks[item].shots = shots
+        saveAnswers()
+        tellPhone()
+        return true
     }
 
     private func removeShot(_ number: Int) {
         guard var shots = marks[index].shots, shots.indices.contains(number) else { return }
+        closeLook()
         try? FileManager.default.removeItem(atPath: shots.remove(at: number))
         marks[index].shots = shots.isEmpty ? nil : shots
+        mediaStatus.stringValue = ""
         saveAnswers()
         tellPhone()
         showShots()

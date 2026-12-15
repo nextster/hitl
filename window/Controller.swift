@@ -75,6 +75,8 @@ final class Controller: NSObject {
     let several = NSTextField(labelWithString: "Можно несколько · дальше →")
     let note = NoteView(width: contentWidth)
     let shotsRow = NSStackView()
+    let captureRow = NSStackView()
+    let mediaStatus = NSTextField(labelWithString: "")
     let queueRow = NSStackView()
     let hint = NSTextField(labelWithString: "")
     let previous = Flat("‹")
@@ -190,11 +192,10 @@ final class Controller: NSObject {
     /// Which of the item's buttons that was, by its place among them.
     var phoneRunPlace: Int?
     var phoneRan: PhoneSide.Ran?
-    /// Takes the phone's screen into the comment. One at a time: the phone answers in a second or two.
-    let phoneShot = Flat("Снимок с телефона")
-    var takingShot = false
-    /// How long the phone is given to say what is on its screen.
-    let phoneShotSeconds: Double = 20
+    let phoneShot = Flat("Снимок")
+    let recordVideo = Flat("Записать видео")
+    var capture: ScreenCapture?
+    var importingMedia = false
     /// The app on the phone shows this window's queue: what the window last said of itself for it, and how
     /// many times it has said something new.
     var remoteSaid: Data?
@@ -322,6 +323,7 @@ final class Controller: NSObject {
     }
 
     @objc private func journalTermination() {
+        capture?.cancel()
         ActionJournal.shared.record("hitl.panel.exit", request: active?.id ?? journalLastCheck,
                                     outcome: "exiting", reason: "appkit_terminate", windowNumber: panel.windowNumber, marked: holds, waiting: tickets.count)
     }
@@ -419,8 +421,22 @@ final class Controller: NSObject {
         note.changed = { [weak self] in self?.noteChanged() }
         note.text.willEdit = { [weak self] in self?.activateForNote() }
         note.text.focusChanged = { [weak self] in DispatchQueue.main.async { self?.keyboardMoved() } }
+        backdrop.registerForDraggedTypes([.fileURL])
+        backdrop.dropFiles = { [weak self] board in self?.attachFiles(from: board) ?? false }
+        note.text.dropFiles = backdrop.dropFiles
         shotsRow.orientation = .horizontal
         shotsRow.spacing = 8
+        captureRow.orientation = .horizontal
+        captureRow.spacing = 8
+        phoneShot.key = "⌘S"
+        phoneShot.symbol = "camera"
+        phoneShot.press = { [weak self] in self?.takeScreen(video: false) }
+        recordVideo.symbol = "video"
+        recordVideo.press = { [weak self] in self?.takeScreen(video: true) }
+        mediaStatus.font = Face.hint
+        mediaStatus.textColor = Ink.no
+        mediaStatus.lineBreakMode = .byTruncatingTail
+        for view in [phoneShot, recordVideo, mediaStatus] { captureRow.addArrangedSubview(view) }
 
         queueRow.orientation = .horizontal
         queueRow.alignment = .centerY
@@ -438,7 +454,7 @@ final class Controller: NSObject {
         columnWides = [linksHolder, livePageHolder, sent].map { $0.widthAnchor.constraint(equalToConstant: contentWidth) }
         NSLayoutConstraint.activate(columnWides + [livePageTall])
 
-        body = [segments, context, before, questionRow, details, facts, livePageHolder, sent, picturesGrid, copiesColumn, linksHolder, several, answersColumn, note, shotsRow, queueRow, hint]
+        body = [segments, context, before, questionRow, details, facts, livePageHolder, sent, picturesGrid, copiesColumn, linksHolder, several, answersColumn, note, captureRow, shotsRow, queueRow, hint]
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 0
@@ -472,6 +488,7 @@ final class Controller: NSObject {
         several.textColor = Ink.faint
         column.setCustomSpacing(12, after: answersColumn)
         column.setCustomSpacing(12, after: note)
+        column.setCustomSpacing(8, after: captureRow)
         column.setCustomSpacing(8, after: shotsRow)
         column.setCustomSpacing(6, after: queueRow)
 
