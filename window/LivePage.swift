@@ -39,6 +39,26 @@ final class LivePage: NSView, WKNavigationDelegate {
     private static let bridge = """
     (function () {
       function post(body) { try { window.webkit.messageHandlers.conveyor.postMessage(body) } catch (e) {} }
+      // The transparent WebView needs readable defaults even when the HTML omits its theme.
+      var theme = document.createElement('style');
+      theme.textContent = `
+        :where(:root) {
+          color-scheme: light dark;
+          --foreground: light-dark(#202124, #f1f2f4);
+          --card: light-dark(#ffffff, #202228);
+          --muted-foreground: light-dark(#535963, #b9bec9);
+          --border: light-dark(#767c86, #858c99);
+          --primary: light-dark(#174ea6, #a6c8ff);
+          --chart-1: var(--primary);
+          --chart-2: light-dark(#176653, #8ed8be);
+          --font-sans: system-ui, sans-serif;
+          --radius: 8px;
+          background: var(--card);
+          color: var(--foreground);
+        }
+        :where(a) { color: var(--primary); }
+      `;
+      document.documentElement.prepend(theme);
       window.hitl = window.conveyor = {
         set: function (values) {
           var pairs = [];

@@ -271,6 +271,45 @@ const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><body style="margin:0
 </script>"#;
 
 #[test]
+fn a_live_page_has_readable_defaults_in_dark_and_light() {
+    let output = std::env::var_os("HITL_CONTRAST_SNAPSHOTS").map(std::path::PathBuf::from);
+    for (theme, foreground, background, link) in [
+        ("dark", "241, 242, 244", "32, 34, 40", "166, 200, 255"),
+        ("light", "32, 33, 36", "255, 255, 255", "23, 78, 166"),
+    ] {
+        let case = Case::new(theme);
+        let page = case.root.join("contrast.html");
+        std::fs::write(&page, format!(r##"<!doctype html><meta charset="utf-8">
+<style>:root {{ color-scheme: {theme}; }} body {{ color: var(--foreground); }}
+section {{ background: var(--card); padding: 12px; }} aside {{ height: 700px; }}</style>
+<section><h1>Пример объяснения</h1><p>Обычный текст внутри страницы.</p>
+<ul><li>Первый пункт</li><li><a href="#end">Ссылка к последнему абзацу</a></li></ul>
+<aside></aside><p id="end">Последний абзац</p></section>
+<script>
+const colors = [getComputedStyle(document.querySelector('h1')).color,
+                getComputedStyle(document.querySelector('li')).color,
+                getComputedStyle(document.querySelector('section')).backgroundColor,
+                getComputedStyle(document.querySelector('a')).color];
+hitl.set({{contrast: colors.join('|') ===
+  'rgb({foreground})|rgb({foreground})|rgb({background})|rgb({link})' ? 'OK' : 'FAIL'}});
+</script>"##)).unwrap();
+        case.queue(&["--title", "Контраст", "--kind", "explain", "--check",
+                     "1. Пример длинного объяснения", "--page", page.to_str().unwrap()]);
+        let mut steps = vec![dump(&case, "before.json"), snap(&case, "contrast.png"),
+                             "wheel 150".into(), dump(&case, "after.json")];
+        if let Some(dir) = &output {
+            steps.push(format!("snap {}", dir.join(format!("{theme}-scrolled.png")).display()));
+        }
+        case.play(&steps);
+        assert_eq!(case.seen("before.json")["sent"], "Уйдёт чату с ответом: contrast OK");
+        assert!(case.seen("after.json")["pageScroll"][0].as_f64().unwrap() > 0.0);
+        if let Some(dir) = &output {
+            std::fs::copy(case.at("contrast.png"), dir.join(format!("{theme}.png"))).unwrap();
+        }
+    }
+}
+
+#[test]
 fn a_live_page_keeps_utf8_with_a_late_or_missing_charset() {
     for charset in ["", "<meta charset=\"utf-8\">"] {
         let case = Case::new(if charset.is_empty() { "no-charset" } else { "late-charset" });
