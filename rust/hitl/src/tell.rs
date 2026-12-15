@@ -552,6 +552,10 @@ pub fn addressee(environment: &Env) -> Option<Value> {
 
 /// T3 IDs can be UUIDs or have a prefix such as `mcp:`. They are CLI operands, never paths or options.
 fn t3_thread_id(thread: &str) -> bool {
+    // T3 encodes the command's separators in delegated IDs. Keep the literal %3A for both transports.
+    if let Some(task) = thread.strip_prefix("thread:delegated-task:").filter(|task| task.contains('%')) {
+        return task.split("%3A").all(common::plain_id);
+    }
     thread.starts_with(|c: char| c.is_ascii_alphanumeric())
         && thread.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
 }
@@ -664,7 +668,11 @@ pub fn alive(record: &Value) -> bool {
 /// Whether a call comes from the chat a verdict is for, or from the helper that queued the check.
 pub fn is_asker(record: &Value, environment: &Env) -> bool {
     if field_or_empty(record, "agent") == "T3 Code" {
-        return environment.get("T3CODE_THREAD_ID").is_some_and(|id| id == &field_or_empty(record, "thread"));
+        return environment.get("T3CODE_THREAD_ID").is_some_and(|id| match record.get("thread") {
+            Some(thread) => thread == id.as_str(),
+            // Without a messenger, remember_with stores the owner in asked.
+            None => common::list_of(record, "asked").iter().any(|asked| asked == id.as_str()),
+        });
     }
     let thread = thread_of(environment);
     if !thread.is_empty() && [record.get("thread"), record.get("asker")].iter().any(|value| value.and_then(Value::as_str) == Some(thread.as_str())) {
@@ -1919,6 +1927,20 @@ mod tests {
     }
 
     #[test]
+    fn t3_thread_ids_only_allow_encoded_colons_in_delegated_tasks() {
+        assert!(t3_thread_id("019a8f2e-7c41-7d2a-b3e5-0123456789ab"));
+        assert!(t3_thread_id("mcp:launch:abc_123"));
+        assert!(t3_thread_id("thread:delegated-task:command%3Amcp%3Aone%3Adelegate-task%3Atwo"));
+        for id in ["", "--help", "../wrong", "mcp:a%3Ab", "thread:provider:a%3Ab"] {
+            assert!(!t3_thread_id(id), "{id:?}");
+        }
+        for bad in ["%", "%3", "%zz", "%2F", "%5C", "%2E%2E", "%00", "%0A", "%253A", "/", "\\", "..", " ", "\n", "\0", ";"] {
+            let id = format!("thread:delegated-task:command%3Amcp{bad}other");
+            assert!(!t3_thread_id(&id), "{id:?}");
+        }
+    }
+
+    #[test]
     fn t3_verdict_goes_to_the_originating_t3_thread_once() {
         apart_run("tell::tests::t3_verdict_goes_to_the_originating_t3_thread_once", |folder| {
             let bin = folder.join("bin");
@@ -1936,9 +1958,6 @@ exit "${T3_TEST_STATUS:-0}"
             let who = addressee(&environment).unwrap();
             assert_eq!(who["agent"], "T3 Code");
             assert_eq!(chat_ids(&environment), ["mcp:019a8f2e-7c41-7d2a-b3e5-0123456789ab"]);
-            assert!(t3_thread_id("019a8f2e-7c41-7d2a-b3e5-0123456789ab"));
-            assert!(!t3_thread_id("--help"));
-            assert!(!t3_thread_id("../wrong"));
             assert!(is_asker(&who, &environment));
             let mut other = environment.clone();
             other.insert("T3CODE_THREAD_ID".into(), "other-t3-thread".into());
@@ -1961,6 +1980,11 @@ exit "${T3_TEST_STATUS:-0}"
             assert_eq!(hand_over(&file, &answer, 0.01), 1);
             assert_eq!(std::fs::read_to_string(folder.join("argv")).unwrap(), args.repeat(2));
             assert!(truthy(read_json(&file).unwrap().get("gaveUpAt")));
+
+            let invalid = with(&record, vec![("thread", json!("thread:delegated-task:command%3Amcp%2Fother"))]);
+            write_json(&file, &invalid).unwrap();
+            assert_eq!(hand_over(&file, &answer, 0.01), 1);
+            assert_eq!(std::fs::read_to_string(folder.join("argv")).unwrap(), args.repeat(2));
         });
     }
 
