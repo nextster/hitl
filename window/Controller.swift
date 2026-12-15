@@ -217,6 +217,8 @@ final class Controller: NSObject {
     var waitingToOpen: URL?
     /// This app asked to stay active while the comment field has focus, so dictation tools and Accessibility see it in front.
     var wantsActive = false
+    /// Set once initial launch finishes (or on first click) so launch-time activation still steps back while user clicks stay active.
+    var launched = false
     /// How many times this process was made the active app: none, in a scripted run.
     var timesForward = 0
     /// The app he was in before this one was brought forward: the keyboard goes back to it.
@@ -241,7 +243,7 @@ final class Controller: NSObject {
 
     override init() {
         panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: 240),
-                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                         styleMask: [.borderless], backing: .buffered, defer: false)
         super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -249,7 +251,7 @@ final class Controller: NSObject {
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = true
+        panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         // The window is moved by its own code. Left to the system as «movable by its background» it did not
         // move in his hands at all, whatever each view answered about itself.
@@ -258,6 +260,7 @@ final class Controller: NSObject {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.mouseWentDown = { [weak self] event in
             guard let self else { return }
+            self.launched = true
             let inNote = self.note.bounds.contains(self.note.convert(event.locationInWindow, from: nil))
             if inNote {
                 // Clicking back into an already-focused comment from another app does not fire becomeFirstResponder again.
@@ -287,6 +290,7 @@ final class Controller: NSObject {
             put = NSPoint(x: place.corner[0], y: place.corner[1])
         }
         NotificationCenter.default.addObserver(self, selector: #selector(cameForward), name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(finishedLaunching), name: NSApplication.didFinishLaunchingNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(journalVisibility), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
         NotificationCenter.default.addObserver(self, selector: #selector(journalClose), name: NSWindow.willCloseNotification, object: panel)
         NotificationCenter.default.addObserver(self, selector: #selector(journalTermination), name: NSApplication.willTerminateNotification, object: nil)
