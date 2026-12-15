@@ -962,6 +962,7 @@ fn focusing_the_comment_requests_app_activation_and_leaving_or_folding_clears_it
 
     let initial = case.seen("initial.json");
     assert_eq!((initial["editing"].as_bool(), initial["wantsActive"].as_bool()), (Some(false), Some(false)));
+    assert_eq!(initial["nonactivating"].as_bool(), Some(false));
 
     let editing = case.seen("editing.json");
     assert_eq!((editing["editing"].as_bool(), editing["wantsActive"].as_bool()), (Some(true), Some(true)));

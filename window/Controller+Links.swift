@@ -116,14 +116,21 @@ extension Controller {
         if !handedBack, scriptFile == nil, app.activationPolicy == .regular { stepAside() }
     }
 
-    /// This app became the active one. It asks for that only to open a link or while editing a comment; macOS also
+    @objc func finishedLaunching() {
+        guard scriptFile == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.launched = true
+        }
+    }
+
+    /// This app became the active one. It asks for that only to open a link or after launch; macOS also
     /// does it by itself when the window is started by a chat of the app in front, and then he would be typing into nothing.
     @objc func cameForward() {
         timesForward += 1
         if waitingToOpen != nil {
             openWaiting()
-        } else if wantsActive || isEditingNote {
-            if scriptFile == nil, !panel.isKeyWindow { panel.makeKey() }
+        } else if scriptFile == nil, (launched || wantsActive || isEditingNote), isUp, active != nil {
+            if !panel.isKeyWindow { panel.makeKey() }
         } else {
             stepBack()
         }

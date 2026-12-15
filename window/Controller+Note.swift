@@ -89,7 +89,7 @@ extension Controller {
         if !NSApp.isActive, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
             appBefore = front
         }
-        if !NSApp.isActive { NSApp.activate() }
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         if !panel.isKeyWindow { panel.makeKey() }
     }
 
