@@ -77,6 +77,7 @@ extension Controller {
         var keys: [String]
         var queue: [String]
         var editing: Bool
+        var wantsActive: Bool
         var note: String
         var noteHeight: Double
         var height: Double
@@ -345,7 +346,7 @@ extension Controller {
                          openAddresses: opens, links: linkTaps.map(\.title), said: linkTaps.map(\.said), answers: answerRows.map(\.title),
                          ticked: answerRows.filter { $0.box == true }.map(\.title), several: several.isHidden ? "" : several.stringValue,
                          keys: (picturesBeside ? gallery : pictures).map(\.key) + copyTaps.map(\.key) + linkTaps.map(\.key) + textKeys.map(\.key) + answerRows.map(\.key), queue: queueTaps.map(\.title),
-                         editing: isEditingNote,
+                         editing: isEditingNote, wantsActive: wantsActive,
                          note: note.string, noteHeight: Double(note.frame.height),
                          height: Double(root.fittingSize.height + (folded ? 0 : barHeight)),
                          hint: hint.stringValue, doneEnabled: done.isEnabled, opened: opened, ran: ran, browsed: browsed,

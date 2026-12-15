@@ -69,17 +69,32 @@ extension Controller {
         }
     }
 
+    /// Makes this app the active one while the comment field has focus so dictation tools
+    /// (such as Tolk and macOS Dictation) and Accessibility target the comment instead of the app behind the panel.
+    func activateForNote() {
+        wantsActive = true
+        guard scriptFile == nil else { return }
+        if !NSApp.isActive, let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
+            appBefore = front
+        }
+        if !NSApp.isActive { NSApp.activate() }
+        if !panel.isKeyWindow { panel.makeKey() }
+    }
+
     func focusNote(ifEmpty: Bool = false) {
         // He pressed it on the phone: the comment is written there, and the keyboard here stays where it is.
         if fromPhone || (ifEmpty && !note.string.isEmpty) { return }
         if scriptFile == nil { panel.makeKey() }
+        let wasEditing = isEditingNote
         panel.makeFirstResponder(note.text)
+        if wasEditing { activateForNote() }
         note.text.setSelectedRange(NSRange(location: (note.string as NSString).length, length: 0))
     }
 
     func leaveNote() {
         guard active != nil else { return }
         marks[index].note = note.string
+        wantsActive = false
         if isEditingNote { panel.makeFirstResponder(nil) }
     }
 

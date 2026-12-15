@@ -214,6 +214,8 @@ final class Controller: NSObject {
     var lateRefused: Set<String> = []
     var quietUntil: Date?
     var waitingToOpen: URL?
+    /// This app asked to stay active while the comment field has focus, so dictation tools and Accessibility see it in front.
+    var wantsActive = false
     /// How many times this process was made the active app: none, in a scripted run.
     var timesForward = 0
     /// The app he was in before this one was brought forward: the keyboard goes back to it.
@@ -255,8 +257,14 @@ final class Controller: NSObject {
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.mouseWentDown = { [weak self] event in
             guard let self else { return }
-            // A click beside the comment ends writing it.
-            if self.isEditingNote, !self.note.bounds.contains(self.note.convert(event.locationInWindow, from: nil)) { self.leaveNote() }
+            let inNote = self.note.bounds.contains(self.note.convert(event.locationInWindow, from: nil))
+            if inNote {
+                // Clicking back into an already-focused comment from another app does not fire becomeFirstResponder again.
+                if self.isEditingNote { self.activateForNote() }
+            } else if self.isEditingNote {
+                // A click beside the comment ends writing it.
+                self.leaveNote()
+            }
             self.pressed(at: event.locationInWindow)
         }
         panel.mouseCameUp = { [weak self] in self?.lifted() }
@@ -409,6 +417,7 @@ final class Controller: NSObject {
 
         note.text.placeholder = "Комментарий"
         note.changed = { [weak self] in self?.noteChanged() }
+        note.text.willEdit = { [weak self] in self?.activateForNote() }
         note.text.focusChanged = { [weak self] in DispatchQueue.main.async { self?.keyboardMoved() } }
         shotsRow.orientation = .horizontal
         shotsRow.spacing = 8

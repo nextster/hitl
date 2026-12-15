@@ -5,6 +5,7 @@ import AppKit
 /// The comment's text: a plain text view with a placeholder.
 final class NoteText: NSTextView {
     var placeholder = ""
+    var willEdit: (() -> Void)?
     var focusChanged: (() -> Void)?
 
     /// The comment gets the cursor by a click into it or from the window, for a typed letter or a "no".
@@ -21,6 +22,7 @@ final class NoteText: NSTextView {
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
+        if became { willEdit?() }
         focusChanged?()
         return became
     }
