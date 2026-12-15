@@ -429,7 +429,8 @@ mod tests {
 
     #[test]
     fn calls_auto_and_distinguishes_a_lost_receipt_from_a_failed_handshake() {
-        for failure in ["", "initialize", "send"] {
+        let thread = "thread:delegated-task:command%3Amcp%3Aone%3Adelegate-task%3Atwo";
+        for failure in ["", "initialize", "send", "wrong_thread"] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = format!("http://{}", listener.local_addr().unwrap());
             let server = std::thread::spawn(move || {
@@ -482,19 +483,24 @@ mod tests {
                             assert_eq!(
                                 request["params"]["arguments"],
                                 json!({
-                                    "threadId":"thread","message":"ответ \"в\"\nчат", "mode":"auto", "clientRequestId":"hitl:ticket"
+                                    "threadId":thread,"message":"ответ \"в\"\nчат", "mode":"auto", "clientRequestId":"hitl:ticket"
                                 })
                             );
                             if failure == "send" {
                                 break;
                             }
+                            let recipient = if failure == "wrong_thread" {
+                                "thread:delegated-task:command:mcp:one:delegate-task:two"
+                            } else {
+                                thread
+                            };
                             (
                                 "200 OK",
                                 "Content-Type: text/event-stream\r\n",
                                 format!(
                                     "data: {}\n\n",
                                     json!({
-                                        "jsonrpc":"2.0","id":2,"result":{"structuredContent":{"threadId":"thread","delivery":"steered"}}
+                                        "jsonrpc":"2.0","id":2,"result":{"structuredContent":{"threadId":recipient,"delivery":"steered"}}
                                     })
                                 ),
                             )
@@ -509,7 +515,7 @@ mod tests {
             let mut attempted = false;
             let result = send(
                 &(address, "example-token".into()),
-                "thread",
+                thread,
                 "ответ \"в\"\nчат",
                 "ticket",
                 &mut attempted,

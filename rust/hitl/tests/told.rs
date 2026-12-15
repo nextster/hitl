@@ -67,6 +67,48 @@ fn starts(text: &str, head: &str) {
 const WINDOW: &str = "Окно проверок на Маке";
 
 #[test]
+fn a_delegated_t3_check_keeps_its_exact_owner_for_delivery_and_manual_wait() {
+    let mut world = World::new("t3-delegated");
+    let thread = "thread:delegated-task:command%3Amcp%3A019a8f2e-7c41-7d2a-b3e5-0123456789ab%3Adelegate-task%3A12345678-1234-4321-8765-123456789abc";
+    world.unset("CONVEYOR_CHAT");
+    world.set("T3CODE_THREAD_ID", thread);
+    world.set("CODEX_THREAD_ID", "native-provider-thread");
+    let check = ["--kind", "explain", "--title", "Проверка T3", "--check", "1. Пункт", "--no-wait"];
+
+    world.program("bin/t3", "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/args\"\ncat > \"$HOME/message\"\n");
+    let path = format!("{}/bin:/usr/bin:/bin", world.root.display());
+    let done = world.check_with(&check, &[("PATH", Some(&path))]);
+    let id = done.id();
+    assert_eq!(done.code, 75, "{}", done.err);
+    contains(&done.err, "в этот чат T3 Code");
+    assert_eq!(world.ticket(&id)["chatIds"], json!([thread]));
+    assert_eq!(world.record(&id)["thread"], thread);
+    world.finish(&id, &[Some("ok")]);
+    assert_eq!(world.messenger(&id), 0);
+    assert_eq!(world.messenger(&id), 0);
+
+    // The owner can also read the result before the messenger starts.
+    let read = world.check_with(&check, &[("PATH", Some(&path))]).id();
+    world.finish(&read, &[Some("ok")]);
+    assert_eq!(world.run(&["wait", &read]).code, 0);
+    assert_eq!(world.messenger(&read), 0);
+    assert_eq!(std::fs::read_to_string(world.root.join("user/args")).unwrap(), format!("thread\nsend\n--json\n{thread}\n-\n"));
+    contains(&std::fs::read_to_string(world.root.join("user/message")).unwrap(), "Проверка T3");
+
+    // Without t3 on PATH the check stays available to its owner through wait.
+    let manual = world.check(&check);
+    let id = manual.id();
+    contains(&manual.err, &format!("hitl wait {id}"));
+    assert_eq!(world.record(&id)["asked"], json!([thread]));
+    world.finish(&id, &[Some("ok")]);
+    let other = thread.replace("%3A", ":");
+    world.run_with(&["wait", &id], &[("T3CODE_THREAD_ID", Some(&other))]);
+    assert!(world.record_file(&id).exists());
+    assert_eq!(world.run(&["wait", &id]).code, 0);
+    assert!(!world.record_file(&id).exists());
+}
+
+#[test]
 fn a_chat_codex_cannot_be_asked_about_is_not_left_waiting_without_a_word() {
     let mut world = World::new("codex-broken");
     codex_world(&world);
