@@ -59,6 +59,15 @@ enum Ink {
 
 struct QueueScreen: View {
     let model: QueueModel
+    @State private var scanning = false
+
+    private func pastePairing() {
+        guard let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            model.trouble = "Буфер обмена пуст. На Маке выполни hitl phone pair --copy и вставь ссылку здесь."
+            return
+        }
+        model.importPairing(text)
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -68,7 +77,8 @@ struct QueueScreen: View {
                 // The queue and a check of it, as a list and its row are in any app of the phone: «‹ Очередь» goes
                 // to the list, a row of the list comes back to its check.
                 if model.listUp {
-                    QueueList(model: model, queue: queue, note: nil, close: { model.listUp = false })
+                    QueueList(model: model, queue: queue, note: nil, close: { model.listUp = false },
+                              scanQR: { scanning = true }, pasteLink: pastePairing)
                         .transition(.move(edge: .leading))
                 } else {
                     CheckView(model: model, queue: queue, check: check, marks: marks, showList: { model.listUp = true })
@@ -76,9 +86,10 @@ struct QueueScreen: View {
                 }
             } else if let queue = model.queue, !(queue.checks ?? []).isEmpty {
                 // The checks are there and the window on the Mac is not up yet: it comes up by itself.
-                QueueList(model: model, queue: queue, note: "Окно на Маке поднимается…", close: nil)
+                QueueList(model: model, queue: queue, note: "Окно на Маке поднимается…", close: nil,
+                          scanQR: { scanning = true }, pasteLink: pastePairing)
             } else {
-                Resting(model: model)
+                Resting(model: model, scanQR: { scanning = true }, pasteLink: pastePairing)
             }
         }
         .animation(.snappy(duration: 0.26), value: model.listUp)
@@ -88,6 +99,32 @@ struct QueueScreen: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(Ink.panel)
+        }
+        .sheet(isPresented: $scanning) {
+            PairScanner(
+                onCode: { code in
+                    scanning = false
+                    model.importPairing(code)
+                },
+                onPaste: {
+                    scanning = false
+                    pastePairing()
+                },
+                onClose: { scanning = false }
+            )
+            .preferredColorScheme(.dark)
+        }
+        .alert(
+            model.isPaired ? "Заменить привязку на «\(model.pendingPair?.name ?? "Мак")»?" : "Подключить Мак «\(model.pendingPair?.name ?? "Мак")»?",
+            isPresented: Binding(get: { model.pendingPair != nil }, set: { if !$0 { model.pendingPair = nil } }),
+            presenting: model.pendingPair
+        ) { _ in
+            Button("Подключить") { model.confirmPairing() }
+            Button("Отмена", role: .cancel) { model.pendingPair = nil }
+        } message: { pair in
+            Text(pair.relay != nil
+                 ? "Приложение подключится к Маку дома и через сервер вне дома."
+                 : "Приложение подключится к Маку в домашней сети.")
         }
         .alert("Не вышло", isPresented: Binding(get: { model.trouble != nil }, set: { if !$0 { model.trouble = nil } })) {
             Button("Понятно", role: .cancel) {}
@@ -101,11 +138,13 @@ struct QueueScreen: View {
 /// Nothing to answer: why, in a line.
 private struct Resting: View {
     let model: QueueModel
+    var scanQR: () -> Void
+    var pasteLink: () -> Void
 
     private var words: (symbol: String, title: String, body: String) {
         switch model.link {
         case .unpaired:
-            ("cable.connector", "Телефон ещё не знает Мак", "Подключи телефон к Маку кабелем: Мак сам запишет сюда свой адрес и ключ.")
+            ("qrcode.viewfinder", "Подключи Мак", "Отсканируй QR-код с Мака (hitl phone pair --qr) или вставь ссылку из буфера обмена.")
         case .searching: ("dot.radiowaves.left.and.right", "Ищу Мак…", "")
         case .connected, .nothingWaits: ("checkmark.circle", "Проверок нет", "Когда чат что-то спросит, вопрос появится здесь.")
         case .away:
@@ -128,7 +167,44 @@ private struct Resting: View {
             if !words.body.isEmpty {
                 Text(words.body).font(.system(size: 15)).foregroundStyle(Ink.quiet).multilineTextAlignment(.center)
             }
+            if model.link == .unpaired {
+                VStack(spacing: 10) {
+                    Button(action: scanQR) {
+                        Label("Сканировать QR-код", systemImage: "qrcode.viewfinder")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Ink.bar)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Ink.text))
+                    }
+                    .buttonStyle(Pressing())
+                    .accessibilityIdentifier("queue.pair.qr")
+                    Button(action: pasteLink) {
+                        Label("Вставить ссылку с Мака", systemImage: "doc.on.clipboard")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Ink.who)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Ink.key))
+                    }
+                    .buttonStyle(Pressing())
+                    .accessibilityIdentifier("queue.pair.paste")
+                }
+                .frame(maxWidth: 320)
+                .padding(.top, 12)
+            }
             Spacer()
+            if model.link != .unpaired {
+                Menu {
+                    Button(action: scanQR) { Label("Сканировать QR-код", systemImage: "qrcode.viewfinder") }
+                    Button(action: pasteLink) { Label("Вставить ссылку с Мака", systemImage: "doc.on.clipboard") }
+                } label: {
+                    Label("Подключить другой Мак", systemImage: "qrcode")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Ink.dim)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+                .accessibilityIdentifier("queue.pair.switch")
+            }
         }
         .padding(28)
         .accessibilityIdentifier("queue.resting")
@@ -814,13 +890,26 @@ struct QueueList: View {
     let queue: QueueWord
     var note: String?
     var close: (() -> Void)?
+    var scanQR: () -> Void
+    var pasteLink: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("Очередь").font(.system(size: 30, weight: .bold)).foregroundStyle(Ink.text)
                     Spacer()
+                    Menu {
+                        Button(action: scanQR) { Label("Сканировать QR-код", systemImage: "qrcode.viewfinder") }
+                        Button(action: pasteLink) { Label("Вставить ссылку с Мака", systemImage: "doc.on.clipboard") }
+                    } label: {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Ink.soft)
+                            .frame(width: 36, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Привязать Мак")
                     if let close {
                         Button(action: close) {
                             HStack(spacing: 4) {

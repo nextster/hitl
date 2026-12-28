@@ -7,14 +7,136 @@ use hitl_host_core::var;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+pub const SANDBOX_HOST: &str = "api.sandbox.push.apple.com";
+pub const PRODUCTION_HOST: &str = "api.push.apple.com";
+const MAX_DEVICES: usize = 16;
+
+/// One registered phone for Apple push notifications, with its own APNs environment and app bundle ID.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PushDevice {
+    pub push: String,
+    pub env: Option<String>,
+    pub bundle: Option<String>,
+    pub name: String,
+    pub at: f64,
+}
+
+pub fn valid_token(token: &str) -> bool {
+    (32..=200).contains(&token.len()) && token.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+pub fn normalize_env(env: Option<&str>) -> Option<String> {
+    match env.map(str::trim) {
+        Some("production") => Some("production".into()),
+        Some("sandbox" | "development") => Some("sandbox".into()),
+        _ => None,
+    }
+}
+
+pub fn valid_bundle(bundle: Option<&str>) -> Option<String> {
+    let value = bundle?.trim();
+    if !value.is_empty() && value.len() <= 200 && value.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) {
+        Some(value.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_device(value: &Value) -> Option<PushDevice> {
+    let push = value.get("push").and_then(Value::as_str).filter(|token| valid_token(token))?.to_string();
+    let env = normalize_env(value.get("env").and_then(Value::as_str));
+    let bundle = valid_bundle(value.get("bundle").and_then(Value::as_str));
+    let name = value.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    let at = value.get("at").and_then(Value::as_f64).unwrap_or(0.0);
+    Some(PushDevice { push, env, bundle, name, at })
+}
+
+/// Reads registered push devices from `device.json`, supporting both the multi-device array and legacy single-object form.
+pub fn load_devices(value: Option<&Value>) -> Vec<PushDevice> {
+    let Some(value) = value else { return Vec::new() };
+    let mut found = Vec::new();
+    if let Some(items) = value.get("devices").and_then(Value::as_array) {
+        for item in items {
+            if let Some(device) = parse_device(item) {
+                if !found.iter().any(|known: &PushDevice| known.push == device.push) {
+                    found.push(device);
+                }
+            }
+        }
+    } else if let Some(device) = parse_device(value) {
+        found.push(device);
+    }
+    found.sort_by(|a, b| b.at.total_cmp(&a.at));
+    found.truncate(MAX_DEVICES);
+    found
+}
+
+/// Serializes registered push devices for `device.json`.
+pub fn devices_json(devices: &[PushDevice]) -> Value {
+    let items: Vec<Value> = devices.iter().map(|device| {
+        let mut map = serde_json::Map::new();
+        map.insert("push".into(), json!(device.push));
+        if let Some(env) = &device.env {
+            map.insert("env".into(), json!(env));
+        }
+        if let Some(bundle) = &device.bundle {
+            map.insert("bundle".into(), json!(bundle));
+        }
+        map.insert("name".into(), json!(device.name));
+        map.insert("at".into(), json!(device.at));
+        Value::Object(map)
+    }).collect();
+    json!({"devices": items})
+}
+
+/// Adds or updates a device token in place. Returns true when persisted state changed.
+pub fn upsert_device(devices: &mut Vec<PushDevice>, token: &str, env: Option<&str>, bundle: Option<&str>, name: &str, at: f64) -> bool {
+    if !valid_token(token) {
+        return false;
+    }
+    let env = normalize_env(env);
+    let bundle = valid_bundle(bundle);
+    if let Some(existing) = devices.iter_mut().find(|device| device.push == token) {
+        let next_env = env.or_else(|| existing.env.clone());
+        let next_bundle = bundle.or_else(|| existing.bundle.clone());
+        let next_name = if name.is_empty() { existing.name.clone() } else { name.to_string() };
+        if existing.env == next_env && existing.bundle == next_bundle && existing.name == next_name {
+            return false;
+        }
+        existing.env = next_env;
+        existing.bundle = next_bundle;
+        existing.name = next_name;
+        existing.at = at;
+    } else {
+        devices.push(PushDevice { push: token.to_string(), env, bundle, name: name.to_string(), at });
+    }
+    devices.sort_by(|a, b| b.at.total_cmp(&a.at));
+    devices.truncate(MAX_DEVICES);
+    true
+}
+
+/// Removes one rejected device token. Returns true if it was present.
+pub fn remove_device(devices: &mut Vec<PushDevice>, token: &str) -> bool {
+    let before = devices.len();
+    devices.retain(|device| device.push != token);
+    devices.len() != before
+}
+
 /// Whose key signs a notification.
 pub fn team() -> String {
     var("CONVEYOR_PHONE_TEAM").unwrap_or_else(|| "9FJ339SL23".into())
 }
 
-/// Where Apple takes a notification for a build made in Xcode.
-fn push_host() -> String {
-    var("CONVEYOR_PHONE_PUSH_HOST").unwrap_or_else(|| "api.sandbox.push.apple.com".into())
+/// Where Apple takes a notification for the given APNs environment (`production` for TestFlight/App Store,
+/// `sandbox` for Xcode debug builds). Explicit `CONVEYOR_PHONE_PUSH_HOST` always overrides.
+pub fn host_for(env: Option<&str>) -> String {
+    if let Some(host) = var("CONVEYOR_PHONE_PUSH_HOST").filter(|host| !host.is_empty()) {
+        return host;
+    }
+    match normalize_env(env).as_deref() {
+        Some("production") => PRODUCTION_HOST.into(),
+        _ => SANDBOX_HOST.into(),
+    }
 }
 
 /// Apple's key for notifications, as he downloaded it: AuthKey_<its id>.p8.
@@ -103,18 +225,29 @@ pub fn notice(ticket: &Value, waiting: usize) -> Value {
 
 /// One notification to one phone, through Apple; the answer's number and what Apple said.
 pub fn send_push(device: &str, payload: &Value, kind: &str) -> Result<(u16, String), String> {
+    send_push_to(device, None, None, payload, kind)
+}
+
+/// One notification to one phone, selecting the APNs host (`production` vs `sandbox`) and topic (`bundle`)
+/// reported by that build.
+pub fn send_push_to(device: &str, env: Option<&str>, bundle: Option<&str>, payload: &Value, kind: &str) -> Result<(u16, String), String> {
     let Some(key) = push_key() else { return Ok((0, "no key".into())) };
     let body = hitl_host_core::dumps_line(payload).into_bytes();
+    let host = host_for(env);
+    let topic_name = valid_bundle(bundle).unwrap_or_else(word::bundle);
     if let Some(stand_in) = var("CONVEYOR_PHONE_PUSH").filter(|named| !named.is_empty()) {
         // this project's own checks: a program that takes the place of Apple
-        let done = process::run(stand_in.as_str(), &[device, kind], &Options::new("phone.push").timeout(30.0).input(&body))
+        let options = Options::new("phone.push").timeout(30.0).input(&body)
+            .env("CONVEYOR_PHONE_PUSH_TARGET_HOST", &host)
+            .env("CONVEYOR_PHONE_PUSH_TOPIC", &topic_name);
+        let done = process::run(stand_in.as_str(), &[device, kind], &options)
             .map_err(|error| error.to_string())?;
         return Ok((if done.success() { 200 } else { 500 }, done.out()));
     }
     let token = push_token(&key, None)?;
-    let (authorization, topic) = (format!("authorization: bearer {token}"), format!("apns-topic: {}", word::bundle()));
+    let (authorization, topic) = (format!("authorization: bearer {token}"), format!("apns-topic: {topic_name}"));
     let (push_type, priority) = (format!("apns-push-type: {kind}"), format!("apns-priority: {}", if kind == "alert" { "10" } else { "5" }));
-    let address = format!("https://{}/3/device/{device}", push_host());
+    let address = format!("https://{host}/3/device/{device}");
     let arguments = ["--silent", "--http2", "--max-time", "20", "--output", "-", "--write-out", "\n%{http_code}",
                      "--header", &authorization, "--header", &topic, "--header", &push_type, "--header", &priority,
                      "--data-binary", "@-", &address];
@@ -169,5 +302,23 @@ mod tests {
                                                         "sound": "default", "badge": 3, "thread-id": "hitl"},
                                                "ticket": "t1"}));
         assert_eq!(notice(&json!({"id": "t2", "items": []}), 1)["aps"]["alert"]["title"], json!("чат без имени · проверка"));
+    }
+
+    #[test]
+    fn devices_migrate_from_single_entry_and_route_by_environment() {
+        let old = json!({"push": "ab".repeat(32), "name": "iPhone 16 Pro", "at": 100.0});
+        let mut list = load_devices(Some(&old));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].env, None);
+        assert_eq!(host_for(list[0].env.as_deref()), SANDBOX_HOST);
+        assert!(upsert_device(&mut list, &"cd".repeat(32), Some("production"), Some("dev.nextster.hitl"), "iPhone Duo", 200.0));
+        assert_eq!(list.len(), 2);
+        assert_eq!(host_for(list[0].env.as_deref()), PRODUCTION_HOST);
+        assert_eq!(list[0].bundle.as_deref(), Some("dev.nextster.hitl"));
+        let saved = devices_json(&list);
+        assert_eq!(load_devices(Some(&saved)), list);
+        assert!(remove_device(&mut list, &"ab".repeat(32)));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].push, "cd".repeat(32));
     }
 }

@@ -103,6 +103,8 @@ struct Recent: Decodable, Equatable, Hashable {
 struct MacLine: Decodable {
     struct Welcome: Decodable {
         var mac: String?
+        /// Current local network hosts of the Mac, kept up to date without re-pairing by cable.
+        var hosts: [String]?
         /// The server's room, said at home to a phone that may not know of it yet.
         var relay: RelayWord?
     }

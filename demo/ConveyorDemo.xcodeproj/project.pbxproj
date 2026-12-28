@@ -12,12 +12,14 @@
 		23D78A91B3823640BA0287A4 /* ConveyorCheckUI in Frameworks */ = {isa = PBXBuildFile; productRef = C00634D301EAFD86BAED86D1 /* ConveyorCheckUI */; };
 		3F1460E3D3837D43208CBE86 /* LivePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BA48D503FD2583A84291CA8 /* LivePage.swift */; };
 		63F0CCD1AFBFA82FD6BED29A /* RelaySeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C097770D63285DD712DCA83 /* RelaySeal.swift */; };
+		6B0444F061FE50CA86B99E96 /* PairScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B31B4C3DD0698E8466629F /* PairScanner.swift */; };
 		995ACEC86AF00A72BBCD8E64 /* FileViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5008A38C49793347F5D77D37 /* FileViewer.swift */; };
 		9EFC605321F8C689A3791C8D /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32338E581BF0795E41A6DCA6 /* App.swift */; };
 		A59EA153D190B8A6EE814D1B /* QueueScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE595CA1D8FCDE4D96A13CD0 /* QueueScreen.swift */; };
 		CC23B5C032194FBD3287491D /* RelayLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054C0962E15E25708628B2E3 /* RelayLink.swift */; };
 		D6BE73F9B6B5351C5E86678F /* QueueWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC35D39ECD767A8A123980F6 /* QueueWords.swift */; };
 		D92F77CCB9213E7447D47BAC /* ConveyorCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 58317EC7E83D406C782BC96D /* ConveyorCheck */; };
+		E4C2282DAD933C4326A1718F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 416C87DA65F0D052A844DA4A /* PrivacyInfo.xcprivacy */; };
 		F6159F379CEE07F260D68A2B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DDAEB5D7F6D6A00E2248F035 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -27,12 +29,14 @@
 		2BA48D503FD2583A84291CA8 /* LivePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePage.swift; sourceTree = "<group>"; };
 		32338E581BF0795E41A6DCA6 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		3FEC103291B68663FE9476FC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		416C87DA65F0D052A844DA4A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5008A38C49793347F5D77D37 /* FileViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileViewer.swift; sourceTree = "<group>"; };
 		5FFB64B2E5FBECC66831F2E3 /* MacLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLink.swift; sourceTree = "<group>"; };
 		64D7FBEE05668233DDDBBA35 /* ConveyorDemo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ConveyorDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6B87B6CE5E3019E9FAB7DCAF /* ConveyorDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ConveyorDemo.entitlements; sourceTree = "<group>"; };
 		6C097770D63285DD712DCA83 /* RelaySeal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelaySeal.swift; sourceTree = "<group>"; };
 		77CC3B0EE6C232FB4E83F7CF /* QueueModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueModel.swift; sourceTree = "<group>"; };
+		84B31B4C3DD0698E8466629F /* PairScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairScanner.swift; sourceTree = "<group>"; };
 		BC35D39ECD767A8A123980F6 /* QueueWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueWords.swift; sourceTree = "<group>"; };
 		BE595CA1D8FCDE4D96A13CD0 /* QueueScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueScreen.swift; sourceTree = "<group>"; };
 		DDAEB5D7F6D6A00E2248F035 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -66,6 +70,7 @@
 				DDAEB5D7F6D6A00E2248F035 /* Assets.xcassets */,
 				6B87B6CE5E3019E9FAB7DCAF /* ConveyorDemo.entitlements */,
 				3FEC103291B68663FE9476FC /* Info.plist */,
+				416C87DA65F0D052A844DA4A /* PrivacyInfo.xcprivacy */,
 				B420C1E2206F5AB6089938A4 /* Queue */,
 			);
 			path = ConveyorDemo;
@@ -77,6 +82,7 @@
 				5008A38C49793347F5D77D37 /* FileViewer.swift */,
 				2BA48D503FD2583A84291CA8 /* LivePage.swift */,
 				5FFB64B2E5FBECC66831F2E3 /* MacLink.swift */,
+				84B31B4C3DD0698E8466629F /* PairScanner.swift */,
 				77CC3B0EE6C232FB4E83F7CF /* QueueModel.swift */,
 				BE595CA1D8FCDE4D96A13CD0 /* QueueScreen.swift */,
 				BC35D39ECD767A8A123980F6 /* QueueWords.swift */,
@@ -134,7 +140,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					DF3AF2EB2D99539BF466D46A = {
 						DevelopmentTeam = 9FJ339SL23;
@@ -170,6 +176,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F6159F379CEE07F260D68A2B /* Assets.xcassets in Resources */,
+				E4C2282DAD933C4326A1718F /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -184,6 +191,7 @@
 				995ACEC86AF00A72BBCD8E64 /* FileViewer.swift in Sources */,
 				3F1460E3D3837D43208CBE86 /* LivePage.swift in Sources */,
 				1EB42EE4F611B7E62495D9BF /* MacLink.swift in Sources */,
+				6B0444F061FE50CA86B99E96 /* PairScanner.swift in Sources */,
 				1CA2D32C9B4AB2CDBFC48CEB /* QueueModel.swift in Sources */,
 				A59EA153D190B8A6EE814D1B /* QueueScreen.swift in Sources */,
 				D6BE73F9B6B5351C5E86678F /* QueueWords.swift in Sources */,
@@ -200,16 +208,17 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ConveyorDemo/ConveyorDemo.entitlements;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9FJ339SL23;
 				INFOPLIST_FILE = ConveyorDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.realize.conveyor-demo";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nextster.hitl;
 				SDKROOT = iphoneos;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_VERSION = 6.0;
@@ -278,16 +287,17 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ConveyorDemo/ConveyorDemo.entitlements;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9FJ339SL23;
 				INFOPLIST_FILE = ConveyorDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "app.realize.conveyor-demo";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.nextster.hitl;
 				SDKROOT = iphoneos;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_VERSION = 6.0;

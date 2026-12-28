@@ -16,6 +16,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         QueueModel.shared.registered(push: deviceToken.map { String(format: "%02x", $0) }.joined())
     }
 
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        // Ignored on simulator or when push registration is unavailable.
+    }
+
     /// A notification of a check was tapped: the app opens on that check.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
@@ -50,8 +54,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             QueueModel.shared.show(word: arguments[flag + 1])
         }
         QueueModel.shared.wake()
+        if let url = connectionOptions.urlContexts.first?.url {
+            QueueModel.shared.openPairingURL(url)
+        }
         if let flag = arguments.firstIndex(of: "--queue-play"), arguments.indices.contains(flag + 1) {
             QueueModel.shared.play(arguments[flag + 1])
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        if let url = URLContexts.first?.url {
+            QueueModel.shared.openPairingURL(url)
         }
     }
 }

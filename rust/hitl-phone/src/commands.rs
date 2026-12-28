@@ -17,12 +17,17 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const USAGE: &str = "Usage:
-  hitl phone             What is known of the phone: paired or not, connected or not, notifications.
-  hitl phone pair        Put the Mac's name, port and key on the phone that is on the cable, now.
-  hitl phone relay       Whether the server for the way outside home is set up and answers.
-  hitl phone relay up    Put that server into his Cloudflare account (wrangler, signed in), keep its
+  hitl phone                 What is known of the phone: paired or not, connected or not, notifications.
+  hitl phone pair            Pair the phone: over USB cable for Xcode builds, or via QR code for TestFlight.
+  hitl phone pair --qr       Show a QR code in the terminal to scan with HITL (or Camera) on iPhone.
+  hitl phone pair --qr-file PATH  Save the pairing QR code as a PNG (0600) and show it in the terminal.
+  hitl phone pair --copy     Copy the hitl://pair#... link to the Mac clipboard (Universal Clipboard).
+  hitl phone pair --link     Print the hitl://pair#... pairing link to stdout.
+  hitl phone pair --cable    Write mac.json over USB cable only (Xcode development builds).
+  hitl phone relay           Whether the server for the way outside home is set up and answers.
+  hitl phone relay up        Put that server into his Cloudflare account (wrangler, signed in), keep its
                              address and keys on this Mac and tell the phone of them.
-  hitl phone relay down  Take the server out of the account and forget it here.
+  hitl phone relay down      Take the server out of the account and forget it here.
 
 The app «HITL» on the phone shows the same queue as the check window on the Mac, and an answer
 pressed there is an answer pressed in the window. Nothing is to be started by hand: the process that
@@ -244,20 +249,81 @@ fn status_lines() -> Vec<String> {
             lines.push(format!("  Адрес Мака записан на телефон {}: {}, порт {port}",
                                hitl_host_core::clock(paired.get("at").and_then(Value::as_f64)), hosts.join(", ")));
         }
-        None => lines.push("  Адрес Мака на телефон ещё не записан: подключи телефон кабелем, `hitl phone pair`".into()),
+        None => lines.push("  Привязка к телефону: покажи QR (`hitl phone pair --qr`) или скопируй ссылку (`hitl phone pair --copy`)".into()),
     }
     let link = if bridge::running() { "работает, пока в очереди есть проверки" } else { "спит, поднимется с первой проверкой" };
     lines.push(format!("  Связь с телефоном: {link}"));
     let device = read_json(&folder().join("device.json"));
+    let devices = push::load_devices(device.as_ref());
     if push::push_key().is_none() {
         lines.push(format!("  Уведомления: нет ключа Apple в {}", folder().display()));
-    } else if !device.as_ref().is_some_and(|device| hitl_host_core::truthy(device.get("push"))) {
+    } else if devices.is_empty() {
         lines.push("  Уведомления: ключ есть, телефон ещё не сказал, куда их слать (открой приложение)".into());
     } else {
-        lines.push("  Уведомления: приходят, когда проверка ждёт, а ты не за Маком".into());
+        let envs: Vec<String> = devices.iter().map(|one| {
+            let env = one.env.as_deref().unwrap_or("sandbox");
+            if one.name.is_empty() { env.to_string() } else { format!("{} ({env})", one.name) }
+        }).collect();
+        lines.push(format!("  Уведомления: приходят, когда проверка ждёт, а ты не за Маком ({})", envs.join(", ")));
     }
     lines.extend(relay_lines());
     lines
+}
+
+fn pair_qr(png: Option<&str>) -> i32 {
+    let word = match word::phone_word() {
+        Ok(word) => word,
+        Err(error) => {
+            say(&format!("hitl phone: {error}"));
+            return 1;
+        }
+    };
+    let link = word::pair_link(&word);
+    let path = png.map(PathBuf::from);
+    match word::render_qr(&link, path.as_deref()) {
+        Ok(qr) => {
+            println!("{qr}");
+            say("==> Отсканируй QR-код в приложении «HITL» (или камерой iPhone). Никому его не пересылай — внутри ключ этого Мака.");
+            if let Some(path) = path {
+                say(&format!("==> PNG сохранён (0600): {}", path.display()));
+            }
+            0
+        }
+        Err(error) => {
+            say(&format!("hitl phone: {error}"));
+            say("==> Можно скопировать ссылку привязки: `hitl phone pair --copy`");
+            1
+        }
+    }
+}
+
+fn pair_link_out(copy: bool) -> i32 {
+    let word = match word::phone_word() {
+        Ok(word) => word,
+        Err(error) => {
+            say(&format!("hitl phone: {error}"));
+            return 1;
+        }
+    };
+    let link = word::pair_link(&word);
+    if !copy {
+        println!("{link}");
+        return 0;
+    }
+    match process::run("pbcopy", &[], &Options::new("phone.pair_copy").timeout(10.0).input(link.as_bytes())) {
+        Ok(done) if done.success() => {
+            say("==> Ссылка привязки скопирована в буфер обмена. Открой «HITL» на iPhone и нажми «Вставить ссылку с Мака».");
+            0
+        }
+        Ok(done) => {
+            say(&format!("hitl phone: pbcopy не скопировал: {}", said_by(&done).trim()));
+            1
+        }
+        Err(error) => {
+            say(&format!("hitl phone: pbcopy не запустился: {error}"));
+            1
+        }
+    }
 }
 
 /// `hitl phone ARGUMENTS`.
@@ -269,7 +335,11 @@ pub fn main(arguments: &[String]) -> i32 {
             0
         }
         ["_serve"] => bridge::serve(),
-        ["pair"] => {
+        ["pair", "--qr"] => pair_qr(None),
+        ["pair", "--qr-file", path] => pair_qr(Some(path)),
+        ["pair", "--link"] => pair_link_out(false),
+        ["pair", "--copy"] => pair_link_out(true),
+        ["pair", "--cable"] => {
             if phones().is_empty() {
                 say("hitl phone: ни один телефон ещё не был в очереди проверок на этом Маке.");
                 return EXIT_REFUSED;
@@ -281,6 +351,21 @@ pub fn main(arguments: &[String]) -> i32 {
                     1
                 }
             }
+        }
+        ["pair"] => {
+            if !phones().is_empty() {
+                match word::pair(false) {
+                    Ok(true) => return 0,
+                    Ok(false) => {}
+                    Err(error) => say(&format!("hitl phone: по кабелю не вышло ({error})")),
+                }
+            }
+            say("==> Для сборки из TestFlight (или нового iPhone без кабеля) привяжи по QR-коду:");
+            let code = pair_qr(None);
+            if code == 0 {
+                say("==> Или скопируй ссылку через общий буфер Apple: `hitl phone pair --copy`");
+            }
+            code
         }
         ["relay"] => {
             println!("{}", relay_lines().join("\n"));

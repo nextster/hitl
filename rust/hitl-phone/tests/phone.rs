@@ -1214,7 +1214,79 @@ fn the_phone_learns_of_the_server_by_cable_and_at_home() {
     far.case.window_says(json!({"active": first, "order": [first], "marks": [{"label": "1", "note": ""}]}));
     far.case.serve();
     let mut at_home = far.case.call();
-    assert_eq!(at_home.hear(|word| word.get("welcome").is_some(), 8.0).expect("welcome")["welcome"], json!({"mac": "mac", "relay": far.far}));
+    assert_eq!(at_home.hear(|word| word.get("welcome").is_some(), 8.0).expect("welcome")["welcome"],
+               json!({"mac": "mac", "hosts": ["localhost"], "relay": far.far}));
+}
+
+#[test]
+fn multiple_phones_get_pushes_on_their_own_apns_host_and_topic() {
+    let mut case = Case::bridge();
+    case.key();
+    let apple = case.home.join("apple-multi.sh");
+    let pushes = case.pushes.display().to_string();
+    // Records token, kind, target APNs host, topic, and payload; fails with 410-style BadDeviceToken when token starts with "dead".
+    std::fs::write(&apple, format!("#!/bin/sh\nmkdir -p \"{pushes}\"\n\
+                                    if echo \"$1\" | grep -q '^dead'; then echo 'BadDeviceToken'; exit 1; fi\n\
+                                    {{ echo \"$1 $2 $CONVEYOR_PHONE_PUSH_TARGET_HOST $CONVEYOR_PHONE_PUSH_TOPIC\"; cat; }} > \"{pushes}/$1.$$.tmp\"\n\
+                                    mv \"{pushes}/$1.$$.tmp\" \"{pushes}/$1.$$.txt\"\n")).unwrap();
+    chmod(&apple, 0o755);
+    case.set("CONVEYOR_PHONE_PUSH", Some(&apple.display().to_string()));
+    case.set("CONVEYOR_PHONE_IDLE", Some("0"));
+    let first = case.queue(&["--title", "Релиз", "--kind", "plan", "--check", "1. Выкатываем"]);
+    case.change(&first, |ticket| ticket["createdAt"] = json!(ticket["createdAt"].as_f64().unwrap() - 10.0));
+    case.window_says(json!({"active": first, "order": [first], "marks": [{"label": "1", "note": ""}]}));
+    case.serve();
+
+    let prod_token = "aa".repeat(32);
+    let dev_token = "bb".repeat(32);
+    let dead_token = "dead".to_string() + &"cc".repeat(30);
+    let mut duo = Caller::new(&case.word, None, json!({"push": prod_token, "pushEnv": "production", "bundle": "dev.nextster.hitl", "device": "iPhone Duo", "front": true}));
+    duo.queue(any).expect("duo queue");
+    let mut old = Caller::new(&case.word, None, json!({"push": dev_token, "pushEnv": "sandbox", "bundle": "app.realize.conveyor-demo", "device": "iPhone 16 Pro", "front": true}));
+    old.queue(any).expect("old queue");
+    let mut stale = Caller::new(&case.word, None, json!({"push": dead_token, "pushEnv": "production", "bundle": "dev.nextster.hitl", "device": "Old Phone", "front": true}));
+    stale.queue(any).expect("stale queue");
+    let pushed = case.home.join("phone/pushed.json");
+    assert!(until(8, || std::fs::read_to_string(&pushed).is_ok_and(|kept| kept.contains(&first))), "{}", case.log());
+    assert!(until(8, || push::load_devices(hitl_host_core::read_json(&case.home.join("phone/device.json")).as_ref()).len() == 3), "{}", case.log());
+    drop(duo);
+    drop(old);
+    drop(stale);
+    assert!(until(8, || std::fs::read_to_string(case.home.join("bridge.log")).is_ok_and(|log| log.matches(" left").count() >= 3)), "{}", case.log());
+
+    let second = case.queue(&["--title", "Второй", "--kind", "question", "--check", "1. Проверить пуши"]);
+    case.change(&second, |ticket| ticket["createdAt"] = json!(ticket["createdAt"].as_f64().unwrap() - 10.0));
+    case.kill();
+    case.set("CONVEYOR_PHONE_IDLE", Some("600"));
+    case.serve();
+    assert!(until(8, || case.told().len() == 2), "{}", case.log());
+    let mut heads: Vec<String> = case.told().into_iter().map(|(head, _)| head).collect();
+    heads.sort();
+    assert_eq!(heads, vec![
+        format!("{prod_token} alert api.push.apple.com dev.nextster.hitl"),
+        format!("{dev_token} alert api.sandbox.push.apple.com app.realize.conveyor-demo"),
+    ]);
+    // Only the rejected dead token was pruned; both valid phones stay registered.
+    assert!(until(8, || push::load_devices(hitl_host_core::read_json(&case.home.join("phone/device.json")).as_ref()).len() == 2), "{}", case.log());
+    let kept: Vec<String> = push::load_devices(hitl_host_core::read_json(&case.home.join("phone/device.json")).as_ref())
+        .into_iter().map(|device| device.push).collect();
+    assert!(kept.contains(&prod_token) && kept.contains(&dev_token) && !kept.contains(&dead_token));
+}
+
+#[test]
+fn pairing_link_carries_the_mac_word_and_relay_without_a_cable() {
+    let far = Far::new();
+    let (code, said) = hitl(&["phone", "pair", "--link"]);
+    assert_eq!(code, 0, "{said}");
+    let link = said.trim();
+    assert!(link.starts_with(word::PAIR_URL_PREFIX), "{link}");
+    let parsed = word::parse_pair_link(link).expect("valid pairing link");
+    assert_eq!(parsed["name"], text("mac"));
+    assert_eq!(parsed["hosts"], json!(["localhost"]));
+    assert_eq!(parsed["port"], far.case.word["port"]);
+    assert_eq!(parsed["token"], far.case.word["token"]);
+    assert_eq!(parsed["pin"], far.case.word["pin"]);
+    assert_eq!(parsed["relay"], far.far);
 }
 
 /// A tool of these tests that is the app's own code, `tests/NAME.swift` with files of the app's queue, built for this
