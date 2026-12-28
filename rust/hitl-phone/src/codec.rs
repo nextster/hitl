@@ -30,6 +30,31 @@ pub fn url64(data: &[u8]) -> String {
     encode(data, URL, false)
 }
 
+/// Decodes URL-safe base64 (`-` and `_`), with or without `=` padding.
+pub fn unurl64(text: &str) -> Option<Vec<u8>> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Some(Vec::new());
+    }
+    let body = trimmed.trim_end_matches('=');
+    let mut standard = String::with_capacity(body.len() + 2);
+    for ch in body.chars() {
+        match ch {
+            '-' => standard.push('+'),
+            '_' => standard.push('/'),
+            '+' | '/' => return None,
+            other => standard.push(other),
+        }
+    }
+    match standard.len() % 4 {
+        0 => {}
+        2 => standard.push_str("=="),
+        3 => standard.push('='),
+        _ => return None,
+    }
+    unbase64(&standard)
+}
+
 /// Python's `base64.b64decode(text, validate=True)`: the alphabet, at most two `=` at the end, whole quads; None
 /// for anything else.
 pub fn unbase64(text: &str) -> Option<Vec<u8>> {

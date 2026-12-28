@@ -35,6 +35,10 @@ final class QueueModel {
     /// A picture or a file of the Mac shown over the queue, and why one could not be shown.
     var viewing: Shown?
     var trouble: String?
+    /// A Mac pairing payload decoded from a QR code, link, or clipboard, waiting for the user's confirmation.
+    var pendingPair: MacWord?
+
+    var isPaired: Bool { word != nil || MacWord.read() != nil }
 
     private var word: MacWord?
     /// The way to the Mac that is in use.
@@ -363,7 +367,11 @@ final class QueueModel {
             far = nil
         }
         var hello: [String: Any] = ["token": word?.token ?? "", "device": UIDevice.current.name, "front": true]
-        if let pushToken { hello["push"] = pushToken }
+        if let pushToken {
+            hello["push"] = pushToken
+            hello["pushEnv"] = Self.pushEnvironment()
+            if let bundle = Bundle.main.bundleIdentifier, !bundle.isEmpty { hello["bundle"] = bundle }
+        }
         wire.say(["hello": hello])
     }
 
@@ -390,11 +398,25 @@ final class QueueModel {
             link = .connected
             nextHost = 0
             if let name = welcome.mac, !name.isEmpty { macName = name }
-            // Said at home: where the two meet when the phone is not there. Kept for the next time.
-            if let server = welcome.relay, var known = word, known.relay != server {
-                known.relay = server
-                known.keep()
-                word = known
+            // Keep the Mac's relay room and current LAN addresses fresh without needing cable re-pairing.
+            if var known = word {
+                var changed = false
+                if let name = welcome.mac, !name.isEmpty, known.name != name {
+                    known.name = name
+                    changed = true
+                }
+                if let hosts = welcome.hosts, !hosts.isEmpty, known.hosts != hosts {
+                    known.hosts = hosts
+                    changed = true
+                }
+                if let server = welcome.relay, known.relay != server {
+                    known.relay = server
+                    changed = true
+                }
+                if changed {
+                    known.keep()
+                    word = known
+                }
             }
             askForNotifications()
         }
@@ -692,11 +714,67 @@ final class QueueModel {
         }
     }
 
-    /// Where Apple delivers this phone's notifications: the Mac is told, and tells Apple.
+    /// Where Apple delivers this phone's notifications: the Mac is told, along with the build's APNs environment and bundle ID.
     func registered(push token: String) {
         guard token != pushToken else { return }
         pushToken = token
-        mac?.say(["push": token, "device": UIDevice.current.name])
+        var word: [String: Any] = [
+            "push": token,
+            "pushEnv": Self.pushEnvironment(),
+            "device": UIDevice.current.name,
+        ]
+        if let bundle = Bundle.main.bundleIdentifier, !bundle.isEmpty { word["bundle"] = bundle }
+        mac?.say(word)
+    }
+
+    /// Detects whether this build uses sandbox (Xcode development) or production (TestFlight / App Store) APNs.
+    private static func pushEnvironment() -> String {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .isoLatin1),
+              let start = text.range(of: "<plist"),
+              let end = text.range(of: "</plist>"),
+              let plistData = String(text[start.lowerBound..<end.upperBound]).data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let env = entitlements["aps-environment"] as? String
+        else {
+            return "production"
+        }
+        return env == "development" ? "sandbox" : "production"
+    }
+
+    // MARK: Pairing via QR / URL / Clipboard
+
+    func openPairingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "hitl" else { return }
+        _ = importPairing(url.absoluteString)
+    }
+
+    @discardableResult
+    func importPairing(_ text: String) -> Bool {
+        guard let parsed = MacWord.parse(link: text) else {
+            trouble = "Это не ссылка привязки HITL. На Маке выполни hitl phone pair --qr или hitl phone pair --copy."
+            return false
+        }
+        pendingPair = parsed
+        return true
+    }
+
+    func confirmPairing() {
+        guard let next = pendingPair else { return }
+        pendingPair = nil
+        next.keep()
+        word = next
+        macName = next.name
+        serverTrouble = nil
+        letGo()
+        queue = nil
+        listUp = false
+        link = .searching
+        rounds = 0
+        nextHost = 0
+        connect()
     }
 
     // MARK: A launch with a queue of its own

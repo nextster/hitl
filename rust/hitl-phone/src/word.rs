@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 
 /// The app that shows the queue, and where the Mac's word for it lies in its folder on the phone.
 pub fn bundle() -> String {
-    var("CONVEYOR_PHONE_BUNDLE").unwrap_or_else(|| "app.realize.conveyor-demo".into())
+    var("CONVEYOR_PHONE_BUNDLE").unwrap_or_else(|| "dev.nextster.hitl".into())
 }
+
+pub const PAIR_URL_PREFIX: &str = "hitl://pair#";
 
 pub const PAIR_PATH: &str = "Library/Application Support/hitl/mac.json";
 
@@ -181,6 +183,143 @@ pub fn phone_word() -> Result<Value, String> {
     Ok(Value::Object(word))
 }
 
+/// Encodes the Mac's pairing word as a `hitl://pair#<base64url>` link for QR codes and clipboard pairing.
+pub fn pair_link(word: &Value) -> String {
+    format!("{PAIR_URL_PREFIX}{}", codec::url64(hitl_host_core::dumps_line(word).as_bytes()))
+}
+
+/// Parses a `hitl://pair#...` (or `?data=...`) link back into a pairing JSON object.
+pub fn parse_pair_link(text: &str) -> Option<Value> {
+    let trimmed = text.trim();
+    let payload = trimmed.strip_prefix(PAIR_URL_PREFIX)
+        .or_else(|| trimmed.strip_prefix("hitl://pair?data="))?;
+    let bytes = codec::unurl64(payload)?;
+    serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object)
+}
+
+/// Renders a QR code for `link` using macOS CoreImage (passing the link via stdin, never argv).
+/// Returns a terminal-ready Unicode half-block QR string and optionally writes a 0600 PNG to `png`.
+pub fn render_qr(link: &str, png: Option<&Path>) -> Result<String, String> {
+    const SCRIPT: &str = r#"
+import CoreImage
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+let input = FileHandle.standardInput.readDataToEndOfFile()
+guard let text = String(data: input, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !text.isEmpty,
+      let filter = CIFilter(name: "CIQRCodeGenerator") else {
+    fputs("QR generator unavailable\n", stderr)
+    exit(1)
+}
+filter.setValue(Data(text.utf8), forKey: "inputMessage")
+filter.setValue("L", forKey: "inputCorrectionLevel")
+guard let output = filter.outputImage else {
+    fputs("QR generation failed\n", stderr)
+    exit(1)
+}
+let extent = output.extent.integral
+let width = Int(extent.width)
+let height = Int(extent.height)
+let context = CIContext()
+guard let cg = context.createCGImage(output, from: extent) else {
+    fputs("QR rasterization failed\n", stderr)
+    exit(1)
+}
+var pixels = [UInt8](repeating: 255, count: width * height * 4)
+let space = CGColorSpaceCreateDeviceRGB()
+guard let bitmap = CGContext(
+    data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+) else {
+    fputs("QR bitmap failed\n", stderr)
+    exit(1)
+}
+bitmap.interpolationQuality = .none
+bitmap.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+func isDark(_ x: Int, _ y: Int) -> Bool {
+    if x < 0 || y < 0 || x >= width || y >= height { return false }
+    return pixels[(y * width + x) * 4] < 128
+}
+
+let quiet = 2
+let totalW = width + quiet * 2
+let totalH = height + quiet * 2
+var lines: [String] = []
+var y = 0
+while y < totalH {
+    var row = "\u{001B}[30;107m"
+    for x in 0..<totalW {
+        let top = isDark(x - quiet, y - quiet)
+        let bot = (y + 1 < totalH) ? isDark(x - quiet, y + 1 - quiet) : false
+        switch (top, bot) {
+        case (true, true): row.append("█")
+        case (true, false): row.append("▀")
+        case (false, true): row.append("▄")
+        case (false, false): row.append(" ")
+        }
+    }
+    row.append("\u{001B}[0m")
+    lines.append(row)
+    y += 2
+}
+
+if CommandLine.arguments.count > 1, !CommandLine.arguments[1].isEmpty {
+    let scale = 10
+    let imgW = totalW * scale
+    let imgH = totalH * scale
+    guard let outCtx = CGContext(
+        data: nil, width: imgW, height: imgH, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ) else {
+        fputs("PNG context failed\n", stderr)
+        exit(1)
+    }
+    outCtx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    outCtx.fill(CGRect(x: 0, y: 0, width: imgW, height: imgH))
+    outCtx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    for py in 0..<height {
+        for px in 0..<width where isDark(px, py) {
+            let rect = CGRect(x: (px + quiet) * scale, y: (totalH - 1 - (py + quiet)) * scale, width: scale, height: scale)
+            outCtx.fill(rect)
+        }
+    }
+    let outURL = URL(fileURLWithPath: CommandLine.arguments[1])
+    guard let rendered = outCtx.makeImage(),
+          let dest = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        fputs("PNG write failed\n", stderr)
+        exit(1)
+    }
+    CGImageDestinationAddImage(dest, rendered, nil)
+    guard CGImageDestinationFinalize(dest) else {
+        fputs("PNG finalize failed\n", stderr)
+        exit(1)
+    }
+}
+
+print(lines.joined(separator: "\n"))
+"#;
+    let mut args = vec!["-e".to_string(), SCRIPT.to_string()];
+    if let Some(path) = png {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        args.push(path.display().to_string());
+    }
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = process::run("swift", &arg_refs, &Options::new("phone.pair_qr").timeout(30.0).input(link.as_bytes()))
+        .map_err(|error| format!("swift did not start: {error}"))?;
+    if !done.success() {
+        return Err(format!("не удалось построить QR-код: {}", done.err().trim()));
+    }
+    if let Some(path) = png {
+        chmod(path, 0o600);
+    }
+    Ok(done.out())
+}
+
 /// `json.dumps(value, sort_keys=True)`: ", " and ": " between, keys in order, everything past ASCII escaped.
 pub fn sorted_dump(value: &Value) -> String {
     match value {
@@ -300,5 +439,17 @@ mod tests {
         let told = told_of(&json!({"hosts": ["mac.local"], "port": 4, "pin": "p", "relay": far, "token": "secret"}));
         assert_eq!(told, json!({"hosts": ["mac.local"], "port": 4, "pin": "p", "relay": "f2534128d7ea2674"}));
         assert_eq!(told_of(&json!({"hosts": [], "port": 4, "pin": "p", "relay": null}))["relay"], json!(""));
+    }
+
+    #[test]
+    fn a_pair_link_roundtrips_through_url_safe_base64() {
+        let word = json!({"name": "mbtema", "hosts": ["mbtema.local", "192.168.0.10"], "port": 51820,
+                          "token": "abc_123", "pin": "00".repeat(32),
+                          "relay": {"url": "wss://r.example.workers.dev", "room": "5f".repeat(16), "token": "t", "key": "a7".repeat(32)}});
+        let link = pair_link(&word);
+        assert!(link.starts_with(PAIR_URL_PREFIX));
+        assert_eq!(parse_pair_link(&link), Some(word.clone()));
+        assert_eq!(parse_pair_link(&format!("hitl://pair?data={}", &link[PAIR_URL_PREFIX.len()..])), Some(word));
+        assert_eq!(parse_pair_link("https://example.test/pair"), None);
     }
 }

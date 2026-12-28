@@ -137,7 +137,7 @@ pub struct Bridge {
     allowed: Mutex<HashSet<String>>,
     /// The queue as last sent, as its line.
     said: Mutex<Vec<u8>>,
-    device: Mutex<Value>,
+    devices: Mutex<Vec<push::PushDevice>>,
     /// The checks the phone was told of, or showed: kept in a file, so that a start of this process in the middle of a
     /// queue does not tell of them again.
     pushed: Mutex<HashMap<String, f64>>,
@@ -155,12 +155,12 @@ pub struct Bridge {
 impl Bridge {
     pub fn new() -> Result<Arc<Bridge>, String> {
         let known = word::pairing()?;
-        let device = read_json(&folder().join("device.json")).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let devices = push::load_devices(read_json(&folder().join("device.json")).as_ref());
         let pushed = read_json(&folder().join("pushed.json")).and_then(|told| told.as_object().cloned()).unwrap_or_default()
             .into_iter().filter_map(|(key, value)| Some((key, value.as_f64()?))).collect();
         Ok(Arc::new(Bridge {
             known, phones: Mutex::new(Vec::new()), allowed: Mutex::new(HashSet::new()), said: Mutex::new(Vec::new()),
-            device: Mutex::new(device), pushed: Mutex::new(pushed), badge: Mutex::new(0), idle: Mutex::new((0.0, 0.0)),
+            devices: Mutex::new(devices), pushed: Mutex::new(pushed), badge: Mutex::new(0), idle: Mutex::new((0.0, 0.0)),
             met: AtomicBool::new(false), paired: Mutex::new((0.0, 0)), wire: Mutex::new(None), over: AtomicBool::new(false),
             entering: AtomicBool::new(false),
         }))
@@ -295,10 +295,11 @@ impl Bridge {
             self.met.store(true, Ordering::SeqCst);
             self.remember(hello);
             log(&format!("the phone at {} came", phone.place));
-            // At home the phone is told of the server's room too: a phone that has not been on the cable since the
-            // server was set up learns of it here.
+            // At home the phone is told of the server's room and current home addresses too: a phone paired by QR or
+            // not on the cable since the server was set up stays up to date here.
             let mut welcome = Map::new();
             welcome.insert("mac".into(), json!(word::mac_name(false)));
+            welcome.insert("hosts".into(), json!(word::addresses()));
             if let Some(far) = relay_word() {
                 welcome.insert("relay".into(), far);
             }
@@ -475,15 +476,16 @@ impl Bridge {
         }
     }
 
-    /// Which phone to notify: the app says its address at Apple's once it has one.
+    /// Which phones to notify: each paired app reports its APNs token, environment (`production` or `sandbox`), and bundle ID.
     fn remember(&self, said: &Value) {
-        let Some(device) = said.get("push").and_then(Value::as_str) else { return };
-        let well_formed = (32..=200).contains(&device.len()) && device.chars().all(|c| c.is_ascii_hexdigit());
-        let mut known = lock(&self.device);
-        if well_formed && known.get("push").and_then(Value::as_str) != Some(device) {
-            let name = crate::py::str_of(&crate::py::or(said.get("device"), json!("")));
-            *known = json!({"push": device, "name": name, "at": now()});
-            let _ = write_json(&folder().join("device.json"), &known);
+        let Some(token) = said.get("push").and_then(Value::as_str) else { return };
+        let env = said.get("pushEnv").and_then(Value::as_str);
+        let bundle = said.get("bundle").and_then(Value::as_str);
+        let name = crate::py::str_of(&crate::py::or(said.get("device"), json!("")));
+        let mut known = lock(&self.devices);
+        if push::upsert_device(&mut known, token, env, bundle, &name, now()) {
+            let file = folder().join("device.json");
+            let _ = write_json(&file, &push::devices_json(&known));
         }
     }
 
@@ -541,19 +543,20 @@ impl Bridge {
         lock(&self.phones).iter().any(|phone| phone.front.load(Ordering::SeqCst) && !phone.is_gone())
     }
 
-    /// Tells the phone of the checks that wait, once he is not at the Mac and the app is not open.
+    /// Tells every paired phone of the checks that wait, once he is not at the Mac and no app is open in front.
     fn notify(self: &Arc<Bridge>, tickets: &[Value]) {
         let waiting: Vec<&Value> = tickets.iter().filter(|ticket| ticket.get("screen").and_then(Value::as_str) != Some("iphone")).collect();
-        let device = lock(&self.device).get("push").and_then(Value::as_str).filter(|device| !device.is_empty()).map(str::to_string);
-        let Some(device) = device else { return };
-        if push::push_key().is_none() {
+        let targets = lock(&self.devices).clone();
+        if targets.is_empty() || push::push_key().is_none() {
             return;
         }
         if waiting.is_empty() {
             let mut badge = lock(&self.badge);
             if *badge > 0 {
                 *badge = 0;
-                self.push_later(device, json!({"aps": {"badge": 0}}));
+                for target in targets {
+                    self.push_later(target, json!({"aps": {"badge": 0}}));
+                }
             }
             return;
         }
@@ -590,7 +593,10 @@ impl Bridge {
         for (at, ticket) in fresh.iter().enumerate() {
             lock(&self.pushed).insert(id_of(ticket), now());
             if at < 3 {
-                self.push_later(device.clone(), push::notice(ticket, waiting.len()));
+                let notice = push::notice(ticket, waiting.len());
+                for target in &targets {
+                    self.push_later(target.clone(), notice.clone());
+                }
             }
         }
         self.keep_pushed(&waiting);
@@ -605,13 +611,13 @@ impl Bridge {
         let _ = write_json(&folder().join("pushed.json"), &Value::Object(kept));
     }
 
-    fn push_later(self: &Arc<Bridge>, device: String, payload: Value) {
+    fn push_later(self: &Arc<Bridge>, target: push::PushDevice, payload: Value) {
         let bridge = Arc::clone(self);
-        std::thread::spawn(move || bridge.push(&device, &payload));
+        std::thread::spawn(move || bridge.push(&target, &payload));
     }
 
-    fn push(&self, device: &str, payload: &Value) {
-        let (code, said) = match push::send_push(device, payload, "alert") {
+    fn push(&self, target: &push::PushDevice, payload: &Value) {
+        let (code, said) = match push::send_push_to(&target.push, target.env.as_deref(), target.bundle.as_deref(), payload, "alert") {
             Ok(answered) => answered,
             Err(error) => {
                 log(&format!("a notification was not sent: {error}"));
@@ -624,9 +630,16 @@ impl Bridge {
             log(&format!("a notification went to Apple: {what}"));
         } else {
             log(&format!("Apple did not take a notification: {code} {said}"));
-            if code == 410 || said.contains("BadDeviceToken") || said.contains("Unregistered") {
-                *lock(&self.device) = json!({});
-                let _ = std::fs::remove_file(folder().join("device.json"));
+            if code == 410 || said.contains("BadDeviceToken") || said.contains("Unregistered") || said.contains("DeviceTokenNotForTopic") {
+                let mut known = lock(&self.devices);
+                if push::remove_device(&mut known, &target.push) {
+                    let file = folder().join("device.json");
+                    if known.is_empty() {
+                        let _ = std::fs::remove_file(file);
+                    } else {
+                        let _ = write_json(&file, &push::devices_json(&known));
+                    }
+                }
             }
         }
     }

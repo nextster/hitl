@@ -1,8 +1,8 @@
-# The demo app of the checklist panel. `xcodegen generate` in this folder
+# The companion app of the HITL check queue. `xcodegen generate` in this folder
 # rebuilds ConveyorDemo.xcodeproj from this file.
 name: ConveyorDemo
 options:
-  bundleIdPrefix: app.realize
+  bundleIdPrefix: dev.nextster
   deploymentTarget:
     iOS: "26.0"
 packages:
@@ -22,6 +22,12 @@ targets:
       path: ConveyorDemo/Info.plist
       properties:
         CFBundleDisplayName: HITL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.nextster.hitl
+            CFBundleURLSchemes: [hitl]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -29,17 +35,28 @@ targets:
             UIWindowSceneSessionRoleApplication:
               - UISceneConfigurationName: Default
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         NSLocalNetworkUsageDescription: Чтобы показать очередь проверок с твоего Мака, приложение находит его в домашней сети.
+        NSCameraUsageDescription: Чтобы привязать приложение к Маку, отсканировав QR-код на его экране.
     entitlements:
       path: ConveyorDemo/ConveyorDemo.entitlements
       properties:
         aps-environment: development
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.realize.conveyor-demo
+        PRODUCT_BUNDLE_IDENTIFIER: dev.nextster.hitl
+        DEVELOPMENT_TEAM: 9FJ339SL23
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         TARGETED_DEVICE_FAMILY: "1,2"

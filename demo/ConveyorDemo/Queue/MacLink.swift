@@ -24,10 +24,46 @@ struct MacWord: Codable, Equatable, Sendable {
         return try? JSONDecoder().decode(MacWord.self, from: data)
     }
 
-    /// Keeps what the Mac said at home of its server's room, beside what it put here by cable.
+    /// Keeps what the Mac said at home of its server's room, or what came from a QR / pairing link.
     func keep() {
+        try? FileManager.default.createDirectory(at: MacWord.file.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let data = try? JSONEncoder().encode(self) else { return }
         try? data.write(to: MacWord.file, options: .atomic)
+    }
+
+    /// Parses a `hitl://pair#<base64url>` link, `hitl://pair?data=<base64url>`, or raw JSON copied from the Mac.
+    static func parse(link text: String) -> MacWord? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let jsonData: Data
+        if trimmed.hasPrefix("{") {
+            jsonData = Data(trimmed.utf8)
+        } else if let components = URLComponents(string: trimmed),
+                  components.scheme?.lowercased() == "hitl",
+                  (components.host?.lowercased() == "pair" || components.path.lowercased() == "/pair") {
+            let encoded = components.fragment ?? components.queryItems?.first(where: { $0.name == "data" })?.value ?? ""
+            guard let decoded = decodeURL64(encoded) else { return nil }
+            jsonData = decoded
+        } else {
+            return nil
+        }
+        guard let word = try? JSONDecoder().decode(MacWord.self, from: jsonData), word.isValid else { return nil }
+        return word
+    }
+
+    var isValid: Bool {
+        !hosts.isEmpty && (1...65535).contains(port) && !token.isEmpty
+            && pin.count == 64 && pin.allSatisfy(\.isHexDigit)
+    }
+
+    private static func decodeURL64(_ value: String) -> Data? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var standard = trimmed.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let remainder = standard.count % 4
+        if remainder == 1 { return nil }
+        if remainder > 0 { standard += String(repeating: "=", count: 4 - remainder) }
+        return Data(base64Encoded: standard)
     }
 }
 
