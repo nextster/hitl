@@ -44,7 +44,7 @@ impl Release {
         let root = folder.join("checkout");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::copy(project().join("hitl"), root.join("hitl")).unwrap();
-        for part in ["rust", "window", "skills/hitl"] {
+        for part in ["rust", "window", "relay", "skills/hitl"] {
             copy(&project().join(part), &root.join(part));
         }
         std::fs::write(root.join(".gitignore"), ".DS_Store\n").unwrap();

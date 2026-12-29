@@ -249,7 +249,13 @@ fn status_lines() -> Vec<String> {
             lines.push(format!("  Адрес Мака записан на телефон {}: {}, порт {port}",
                                hitl_host_core::clock(paired.get("at").and_then(Value::as_f64)), hosts.join(", ")));
         }
-        None => lines.push("  Привязка к телефону: покажи QR (`hitl phone pair --qr`) или скопируй ссылку (`hitl phone pair --copy`)".into()),
+        None => match read_json(&folder().join("pair.json")).filter(Value::is_object) {
+            Some(pair) => {
+                let port = crate::py::str_of(pair.get("port").unwrap_or(&Value::Null));
+                lines.push(format!("  Привязка по QR/ссылке: ключ Мака готов (порт {port}); показать QR — `hitl phone pair --qr`, ссылка — `hitl phone pair --copy`"));
+            }
+            None => lines.push("  Привязка к телефону: покажи QR (`hitl phone pair --qr`) или скопируй ссылку (`hitl phone pair --copy`)".into()),
+        },
     }
     let link = if bridge::running() { "работает, пока в очереди есть проверки" } else { "спит, поднимется с первой проверкой" };
     lines.push(format!("  Связь с телефоном: {link}"));
@@ -279,6 +285,7 @@ fn pair_qr(png: Option<&str>) -> i32 {
         }
     };
     let link = word::pair_link(&word);
+    bridge::ensure();
     let path = png.map(PathBuf::from);
     match word::render_qr(&link, path.as_deref()) {
         Ok(qr) => {
@@ -310,6 +317,7 @@ fn pair_link_out(copy: bool) -> i32 {
         println!("{link}");
         return 0;
     }
+    bridge::ensure();
     match process::run("pbcopy", &[], &Options::new("phone.pair_copy").timeout(10.0).input(link.as_bytes())) {
         Ok(done) if done.success() => {
             say("==> Ссылка привязки скопирована в буфер обмена. Открой «HITL» на iPhone и нажми «Вставить ссылку с Мака».");

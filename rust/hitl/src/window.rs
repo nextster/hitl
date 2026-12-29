@@ -13,7 +13,15 @@ use std::cmp::Ordering;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static PANEL_HOOK: OnceLock<fn()> = OnceLock::new();
+
+/// Registers an in-process hook invoked whenever the check window is brought up (e.g. starting the phone bridge).
+pub fn set_panel_hook(hook: fn()) {
+    let _ = PANEL_HOOK.set(hook);
+}
 
 /// The checks that wait for the window, a file each.
 pub fn queue_folder() -> PathBuf { crate::common::home().join("queue") }
@@ -213,9 +221,10 @@ pub fn ensure_panel() {
         return;
     };
     let name = file_name(&binary);
-    // The same queue is shown by the app on the phone: what carries it there lives beside the window. hitl has no
-    // phone yet: «телефон пока можно скипнуть».
-    if common::is_host() {
+    // Start the phone bridge beside the window when registered in-process (Homebrew CLI) or via host hook.
+    if let Some(hook) = PANEL_HOOK.get() {
+        hook();
+    } else if common::is_host() {
         common::hook("panel", &json!({}), false);
     }
     let (pid, program) = panel_process();

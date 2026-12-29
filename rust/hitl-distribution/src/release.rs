@@ -57,6 +57,14 @@ hitl setup --name Никита
 
 Скажи агенту работать через hitl, или он сам возьмёт навык, когда ему нужно твоё решение. Окно поднимается само, пока
 есть проверки, и уходит, когда очередь пуста. `hitl --help` и `hitl check --help` говорят остальное.
+
+## Приложение для iPhone (TestFlight)
+
+Чтобы отвечать на проверки с iPhone:
+
+1. Установи HITL в TestFlight (https://testflight.apple.com/join/emQHxFsy) и выполни на Маке `hitl phone pair --qr` (или `hitl phone pair --copy` для вставки через общий буфер Apple).
+2. Отсканируй QR-код в приложении HITL на iPhone и подтверди подключение.
+3. Для работы вне домашней сети (по мобильному интернету) можно поднять свой релей на Cloudflare: `hitl phone relay up`.
 ";
 
 /// The formula of hitl `version` for his tap: the archive of the release, run from where Homebrew keeps it.
@@ -214,22 +222,36 @@ fn sources(folder: &Path, crate_folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Where the program of this version of the crate is built: a folder per digest of its source and of the compiler,
-/// in the cache (`XDG_CACHE_HOME`, else `~/Library/Caches`), the one `hitlcore.py` built it into.
+/// Where the program of this version of the crate is built: a folder per digest of its source, local crate
+/// dependencies, and the compiler, in the cache (`XDG_CACHE_HOME`, else `~/Library/Caches`).
 fn target(crate_folder: &Path, cargo: &Path, rustc: &Path) -> PathBuf {
-    let mut found = Vec::new();
-    sources(crate_folder, crate_folder, &mut found);
-    found.sort_by(|one, other| one.components().cmp(other.components()));
     let mut digest = Sha256::new();
-    for path in &found {
-        let relative = path.strip_prefix(crate_folder).unwrap_or(path);
-        digest.update(format!("rust/hitl/{}", relative.display()).as_bytes());
-        digest.update(b"\0");
-        digest.update(std::fs::read(path).unwrap_or_default());
-        digest.update(b"\0");
+    let workspace = crate_folder.parent();
+    let mut crate_dirs = vec![crate_folder.to_path_buf()];
+    if let Some(workspace) = workspace {
+        for extra in ["hitl", "hitl-host-core", "journal", "hitl-phone"] {
+            let dir = workspace.join(extra);
+            if dir.is_dir() && !crate_dirs.contains(&dir) {
+                crate_dirs.push(dir);
+            }
+        }
+    }
+    crate_dirs.sort();
+    for dir in &crate_dirs {
+        let label = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let mut found = Vec::new();
+        sources(dir, dir, &mut found);
+        found.sort_by(|one, other| one.components().cmp(other.components()));
+        for path in &found {
+            let relative = path.strip_prefix(dir).unwrap_or(path);
+            digest.update(format!("rust/{label}/{}", relative.display()).as_bytes());
+            digest.update(b"\0");
+            digest.update(std::fs::read(path).unwrap_or_default());
+            digest.update(b"\0");
+        }
     }
     // The versions of its libraries are the workspace's, in the one Cargo.lock beside the crates.
-    if let Some(workspace) = crate_folder.parent() {
+    if let Some(workspace) = workspace {
         for name in ["Cargo.toml", "Cargo.lock"] {
             if let Ok(text) = std::fs::read(workspace.join(name)) {
                 digest.update(format!("rust/{name}").as_bytes());
@@ -284,8 +306,8 @@ fn own_target(cache: &Path, crate_folder: &Path) -> PathBuf {
     own
 }
 
-/// The release build of the program `hitl` of the crate (rust/hitl), built offline when this version has none yet;
-/// one build at a time, whoever asks.
+/// The release build of the standalone Homebrew `hitl` binary (`hitl-cli` from `rust/hitl-phone`, which bundles
+/// `hitl` + `hitl phone`), built offline when this version has none yet; one build at a time, whoever asks.
 pub fn hitl_program(crate_folder: &Path) -> Result<PathBuf, String> {
     let (cargo, rustc) = toolchain()?;
     let folder = target(crate_folder, &cargo, &rustc);
@@ -313,9 +335,9 @@ pub fn hitl_program(crate_folder: &Path) -> Result<PathBuf, String> {
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_HOME", &cargo_home)
         .timeout(600.0);
-    let words = ["build", "--release", "--locked", "--offline", "--quiet", "--manifest-path", manifest.as_str()].map(String::from);
+    let words = ["build", "--release", "--locked", "--offline", "--quiet", "--bin", "hitl-cli", "--manifest-path", manifest.as_str()].map(String::from);
     let built = process::run(cargo.display().to_string(), &words, &options).map_err(|error| format!("{}: {error}", cargo.display()))?;
-    let made = shared.join("release/hitl");
+    let made = shared.join("release/hitl-cli");
     if !built.success() || !made.is_file() {
         let said = if built.err().trim().is_empty() { built.out() } else { built.err() };
         return Err(format!("программа окна проверок не собралась: {}", tail(said.trim(), 1500)));
@@ -423,9 +445,39 @@ fn date_to_zero(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Signs a packaged binary with Developer ID when available so macOS Firewall trusts `hitl phone` on LAN.
+fn sign_if_available(binary: &Path, identifier: &str) {
+    if var("CONVEYOR_PACKAGE_NOSIGN").as_deref() == Some("1") {
+        return;
+    }
+    let Ok(found) = process::run("/usr/bin/security".to_string(), &["find-identity", "-v", "-p", "codesigning"].map(String::from),
+                                 &Options::new("hitl.sign_find").timeout(10.0).unjournaled()) else { return };
+    let identity = found.out().lines().find_map(|line| {
+        if !line.contains("\"Developer ID Application: ") {
+            return None;
+        }
+        line.split_whitespace().nth(1).map(str::to_string)
+    });
+    let Some(identity) = identity else { return };
+    let path = binary.display().to_string();
+    let modes: &[&str] = if var("CONVEYOR_PACKAGE_TIMESTAMP").as_deref() == Some("0") {
+        &["--timestamp=none"]
+    } else {
+        &["--timestamp", "--timestamp=none"]
+    };
+    for timestamp in modes {
+        let args = ["--force", "--sign", identity.as_str(), "--identifier", identifier, "--options", "runtime", *timestamp, path.as_str()].map(String::from);
+        if process::run("/usr/bin/codesign".to_string(), &args, &Options::new("hitl.sign").timeout(30.0))
+            .is_ok_and(|done| done.success())
+        {
+            return;
+        }
+    }
+}
+
 /// The archive of hitl `version` in `out`: `hitl-V.tar.gz`, one folder `hitl-V` with the program `hitl`, the window
-/// `window/CheckPanel`, the skill `skills/hitl` without his parts, `EDITION` and `README.md`; owned by 0, with no
-/// names of owners and no dates, so that the same tree packs into the same bytes.
+/// `window/CheckPanel`, the optional Cloudflare relay `relay/`, the skill `skills/hitl` without his parts, `EDITION`
+/// and `README.md`; owned by 0, with no names of owners and no dates, so that the same tree packs into the same bytes.
 pub fn build(version: &str, out: &Path) -> Result<PathBuf, String> {
     if !valid_version(version) {
         return Err(format!("версия {}: нужна вида 0.1.0", quoted(version)));
@@ -436,8 +488,10 @@ pub fn build(version: &str, out: &Path) -> Result<PathBuf, String> {
     let tree = scratch.0.join(&name);
     let made = |error: std::io::Error| error.to_string();
     std::fs::create_dir_all(tree.join("window")).map_err(made)?;
-    let program = hitl_program(&root.join("rust/hitl"))?;
-    std::fs::copy(&program, tree.join("hitl")).map_err(|error| format!("{}: {error}", program.display()))?;
+    let program = hitl_program(&root.join("rust/hitl-phone"))?;
+    let packaged_bin = tree.join("hitl");
+    std::fs::copy(&program, &packaged_bin).map_err(|error| format!("{}: {error}", program.display()))?;
+    sign_if_available(&packaged_bin, "dev.nextster.hitl.cli");
     let mut swift: Vec<PathBuf> = std::fs::read_dir(root.join("window"))
         .map_err(|error| format!("{}: {error}", root.join("window").display()))?
         .flatten()
@@ -446,7 +500,19 @@ pub fn build(version: &str, out: &Path) -> Result<PathBuf, String> {
         .collect();
     swift.sort();
     let window = window_program(&swift)?;
-    std::fs::copy(&window, tree.join("window/CheckPanel")).map_err(|error| format!("{}: {error}", window.display()))?;
+    let packaged_window = tree.join("window/CheckPanel");
+    std::fs::copy(&window, &packaged_window).map_err(|error| format!("{}: {error}", window.display()))?;
+    sign_if_available(&packaged_window, "dev.nextster.hitl.panel");
+    let relay_dir = root.join("relay");
+    if relay_dir.is_dir() {
+        std::fs::create_dir_all(tree.join("relay")).map_err(made)?;
+        for file in ["worker.js", "wrangler.toml"] {
+            let source = relay_dir.join(file);
+            if source.is_file() {
+                std::fs::copy(&source, tree.join("relay").join(file)).map_err(|error| format!("{}: {error}", source.display()))?;
+            }
+        }
+    }
     copy_skill(&root.join("skills/hitl"), &tree.join("skills/hitl"))?;
     std::fs::write(tree.join("EDITION"), format!("hitl {version}\n")).map_err(made)?;
     std::fs::write(tree.join("README.md"), README).map_err(made)?;
