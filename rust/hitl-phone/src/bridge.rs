@@ -843,15 +843,20 @@ pub fn ensure() {
     if var("CONVEYOR_PHONE").as_deref() == Some("0") || var("CONVEYOR_WINDOW").is_some() || var("CONVEYOR_WINDOW_SCRIPT").is_some() {
         return; // this project's own checks talk to no phone
     }
+    // Standalone Homebrew installs only start the network listener once the user has run `hitl phone pair` (or relay).
+    if !hitl::common::is_host() && !folder().join("pair.json").is_file() {
+        return;
+    }
     if std::fs::create_dir_all(folder()).is_err() || running() {
         return;
     }
     let Some(program) = program() else { return };
     let Ok(output) = std::fs::OpenOptions::new().create(true).append(true).open(folder().join("bridge.log")) else { return };
     let Ok(errors) = output.try_clone() else { return };
+    let home = hitl_host_core::home();
     let mut command = std::process::Command::new(program);
     command.args(["phone", "_serve"]).stdin(std::process::Stdio::null()).stdout(output).stderr(errors)
-        .env("CONVEYOR_HOME", hitl_host_core::home()).env_remove("HITL_CORE");
+        .env("HITL_HOME", &home).env("CONVEYOR_HOME", &home).env_remove("HITL_CORE");
     unsafe {
         command.pre_exec(|| {
             libc::setsid();

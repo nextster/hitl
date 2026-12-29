@@ -95,6 +95,8 @@ fn the_archive_holds_programs_and_the_shared_skill_and_nothing_of_python_or_his(
         }
     }
     assert!(tree.join("skills/hitl/pages").is_dir(), "the skill's own pages come with it");
+    assert!(tree.join("relay/worker.js").is_file(), "the Cloudflare relay source comes with it");
+    assert!(tree.join("relay/wrangler.toml").is_file(), "the Cloudflare relay config comes with it");
 }
 
 #[test]
@@ -238,7 +240,7 @@ fn a_check_is_queued_listed_answered_in_her_name_and_taken_back() {
 #[test]
 fn what_is_conveyors_alone_is_not_there() {
     let her = Colleague::new();
-    for command in ["merge", "iphone", "phone", "chats", "update", "install", "hitl"] {
+    for command in ["merge", "iphone", "chats", "update", "install", "hitl"] {
         let (code, said) = her.hitl(&[command]);
         assert_eq!(code, 64, "{command}: {said}");
         assert!(said.contains("hitl --help"), "{command}: {said}");
@@ -247,6 +249,30 @@ fn what_is_conveyors_alone_is_not_there() {
     assert!(said.contains("hitl check --title"), "{said}");
     let (code, said) = her.hitl(&["check", "--title", "Слово", "--kind", "plan", "--about", "Проверяю слова.", "--check", "1. Посадка ветки в main", "--no-wait"]);
     assert_eq!(code, 75, "the words he tripped on are his, not his team's: {said}");
+}
+
+#[test]
+fn packaged_hitl_supports_qr_pairing_and_phone_status_without_xcode() {
+    let mut her = Colleague::new();
+    // Strip Homebrew/Xcode paths down to /usr/bin:/bin (openssl is in /usr/bin; no swift/python required for QR).
+    her.environment.insert("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    her.environment.insert("CONVEYOR_PHONE_NAME".into(), "colleague-mac".into());
+    her.environment.insert("CONVEYOR_PHONE_HOSTS".into(), "colleague-mac.local,192.168.1.20".into());
+
+    let (code, said) = her.hitl(&["phone"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("hitl phone pair --qr"), "{said}");
+
+    let (code, link_out) = her.hitl(&["phone", "pair", "--link"]);
+    assert_eq!(code, 0, "{link_out}");
+    assert!(link_out.trim().starts_with("hitl://pair#"), "{link_out}");
+
+    let png = her.home().join("pair.png");
+    let (code, qr_out) = her.hitl(&["phone", "pair", "--qr-file", &png.display().to_string()]);
+    assert_eq!(code, 0, "{qr_out}");
+    assert!(qr_out.contains('█'), "{qr_out}");
+    let bytes = std::fs::read(&png).unwrap();
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
 }
 
 // ------------------------------------------------------------------------------------------------ hitl's own

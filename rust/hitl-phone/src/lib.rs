@@ -13,6 +13,7 @@ pub mod codec;
 pub mod commands;
 pub mod push;
 pub mod py;
+pub mod qr;
 pub mod relay;
 pub mod shown;
 pub mod tls;

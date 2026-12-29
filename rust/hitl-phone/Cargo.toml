@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 
+[[bin]]
+name = "hitl-cli"
+path = "src/bin/hitl.rs"
+
 [dependencies]
 hitl-host-core = { path = "../hitl-host-core" }
 hitl = { path = "../hitl" }
