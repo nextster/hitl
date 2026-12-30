@@ -503,6 +503,116 @@ fn stopping_a_recording_on_another_item_keeps_it_with_the_original_answer() {
 }
 
 #[test]
+fn phone_screenshot_targets_the_active_integrated_display() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut case = Case::new("phone-display");
+    let _sync = case.phone_check("duo-phone");
+    let png = one_colour(&case.at("capture.png"), [40, 80, 120]);
+    let displays_file = case.at("displays.json");
+    let log_file = case.at("xcrun.log");
+    let fake_xcrun = case.at("fake-xcrun");
+    let script = format!(
+        r#"#!/bin/sh
+echo "$*" >> "{log}"
+case "$*" in
+  "devicectl device info displays "*)
+    out=""
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--json-output" ]; then out="$2"; shift 2; continue; fi
+      shift
+    done
+    [ -f "{displays}" ] || exit 1
+    cp "{displays}" "$out"
+    exit 0
+    ;;
+  "devicectl device capture screenshot "*)
+    out=""
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "--destination" ]; then out="$2"; shift 2; continue; fi
+      shift
+    done
+    cp "{png}" "$out"
+    exit 0
+    ;;
+esac
+exit 1
+"#,
+        log = log_file.display(),
+        displays = displays_file.display(),
+        png = case.at("capture.png").display(),
+    );
+    std::fs::write(&fake_xcrun, script).unwrap();
+    std::fs::set_permissions(&fake_xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    case.more.push(("CONVEYOR_WINDOW_XCRUN".into(), fake_xcrun.display().to_string()));
+
+    // Unfolded foldable iPhone: primary outer LCD is off, integrated inner LCD-1 is active.
+    std::fs::write(&displays_file, json!({
+        "info": { "outcome": "success" },
+        "result": {
+            "displays": [
+                { "name": "LCD", "primary": true, "active": false, "backlightState": "off",
+                  "type": { "integrated": {} }, "uniqueId": "987-654-321" },
+                { "name": "LCD-1", "primary": false, "active": true, "backlightState": "activeOn",
+                  "type": { "integrated": {} }, "uniqueId": "123-456-789" }
+            ]
+        }
+    }).to_string()).unwrap();
+    case.play(&["click Снимок с телефона".into(), dump(&case, "unfolded.json")]);
+    let unfolded_shots = strings(&case.seen("unfolded.json")["marks"][0]["shots"]);
+    assert_eq!(unfolded_shots.len(), 1);
+    assert_eq!(std::fs::read(&unfolded_shots[0]).unwrap(), png);
+    let calls = std::fs::read_to_string(&log_file).unwrap();
+    assert!(calls.contains("devicectl device info displays --device "), "{calls}");
+    assert!(calls.contains("devicectl device capture screenshot ") && calls.contains("--display-unique-id 123-456-789"), "{calls}");
+
+    // Folded foldable iPhone: primary outer LCD is active -> omit --display-unique-id.
+    std::fs::write(&log_file, "").unwrap();
+    std::fs::write(&displays_file, json!({
+        "info": { "outcome": "success" },
+        "result": {
+            "displays": [
+                { "name": "LCD", "primary": true, "active": true, "backlightState": "activeOn",
+                  "type": { "integrated": {} }, "uniqueId": "987-654-321" },
+                { "name": "LCD-1", "primary": false, "active": false, "backlightState": "off",
+                  "type": { "integrated": {} }, "uniqueId": "123-456-789" }
+            ]
+        }
+    }).to_string()).unwrap();
+    case.play(&["click Снимок с телефона".into(), dump(&case, "folded.json")]);
+    let calls = std::fs::read_to_string(&log_file).unwrap();
+    assert!(calls.contains("devicectl device capture screenshot "), "{calls}");
+    assert!(!calls.contains("--display-unique-id"), "{calls}");
+
+    // Single integrated screen + active external monitor -> omit --display-unique-id.
+    std::fs::write(&log_file, "").unwrap();
+    std::fs::write(&displays_file, json!({
+        "info": { "outcome": "success" },
+        "result": {
+            "displays": [
+                { "name": "LCD", "primary": true, "active": false, "backlightState": "off",
+                  "type": { "integrated": {} }, "uniqueId": "987-654-321" },
+                { "name": "External", "primary": false, "active": true, "backlightState": "activeOn",
+                  "type": { "external": {} }, "uniqueId": "ext-1" }
+            ]
+        }
+    }).to_string()).unwrap();
+    case.play(&["click Снимок с телефона".into(), dump(&case, "external.json")]);
+    let calls = std::fs::read_to_string(&log_file).unwrap();
+    assert!(calls.contains("devicectl device capture screenshot "), "{calls}");
+    assert!(!calls.contains("--display-unique-id"), "{calls}");
+
+    // If `devicectl device info displays` fails, still fall back to capturing the default display.
+    std::fs::write(&log_file, "").unwrap();
+    std::fs::remove_file(&displays_file).unwrap();
+    case.play(&["click Снимок с телефона".into(), dump(&case, "fallback.json")]);
+    let calls = std::fs::read_to_string(&log_file).unwrap();
+    assert!(calls.contains("devicectl device capture screenshot "), "{calls}");
+    assert!(!calls.contains("--display-unique-id"), "{calls}");
+    assert_eq!(strings(&case.seen("fallback.json")["marks"][0]["shots"]).len(), 4);
+}
+
+#[test]
 fn a_window_started_again_keeps_every_screenshot_of_an_item() {
     // The audit of 2026-10-16, A08: the next window numbered its shots from one again and wrote over the last one's.
     let case = Case::new("shots");

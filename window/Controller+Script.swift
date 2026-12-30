@@ -149,7 +149,7 @@ extension Controller {
     }
 
     private func nextStep() {
-        if importingMedia {
+        if importingMedia || capture?.video == false || capture?.stopping == true {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.nextStep() }
             return
         }
