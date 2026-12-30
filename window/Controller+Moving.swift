@@ -11,6 +11,15 @@ extension Controller {
         return NSPoint(x: (screen.midX + size.width / 2).rounded(), y: (screen.midY + size.height / 2).rounded())
     }
 
+    /// Default corner for the folded square: top-right of the current screen's visible area, out of the way of content.
+    func defaultFoldedCorner() -> NSPoint {
+        let current = panel.screen ?? anchor.flatMap { corner in
+            NSScreen.screens.first { $0.frame.contains(NSPoint(x: corner.x - panelWidth / 2, y: corner.y - 1)) }
+        } ?? NSScreen.main
+        guard let free = sight(current)?.free else { return NSPoint(x: foldSquareSize + 16, y: foldSquareSize + 16) }
+        return NSPoint(x: (free.maxX - 16).rounded(), y: (free.maxY - 16).rounded())
+    }
+
     /// The place he put the window at, while the screen it was on is there.
     var putInSight: NSPoint? {
         guard let put else { return nil }
@@ -18,15 +27,26 @@ extension Controller {
         return NSScreen.screens.contains { $0.frame.contains(top) } ? put : nil
     }
 
-    /// A window grown past the bottom of its screen is lifted for as long as it is that tall: the answers stay in sight.
+    /// The place he dragged the folded square to, while that screen is still attached.
+    var foldedPutInSight: NSPoint? {
+        guard let foldedPut else { return nil }
+        let probe = NSPoint(x: foldedPut.x - foldSquareSize / 2, y: foldedPut.y - foldSquareSize / 2)
+        return NSScreen.screens.contains { $0.frame.contains(probe) } ? foldedPut : nil
+    }
+
+    /// Keeps the window inside the visible bounds of its screen vertically and horizontally.
     func fitted(_ frame: NSRect) -> NSRect {
         // Not while he is moving it: a window is not pulled from under his hand.
-        guard carry == nil, scriptFile != nil || NSEvent.pressedMouseButtons & 1 == 0 else { return frame }
+        guard carry == nil, foldDragStartCorner == nil, scriptFile != nil || NSEvent.pressedMouseButtons & 1 == 0 else { return frame }
         let top = NSPoint(x: frame.midX, y: frame.maxY - 1)
         guard let screen = sight(NSScreen.screens.first { $0.frame.contains(top) } ?? NSScreen.main)?.free else { return frame }
         var frame = frame
-        frame.origin.y = max(frame.minY, screen.minY + 8)
+        let pad: CGFloat = 8
+        frame.origin.y = max(frame.minY, screen.minY + pad)
         if frame.maxY > screen.maxY { frame.origin.y = screen.maxY - frame.height }
+        if frame.width + pad * 2 <= screen.width {
+            frame.origin.x = min(max(frame.minX, screen.minX + pad), screen.maxX - frame.width - pad)
+        }
         return frame
     }
 
@@ -41,8 +61,13 @@ extension Controller {
 
     /// His own choice of the place: it holds for this window and for the checks to come.
     private func stand(at corner: NSPoint) {
-        anchor = corner
-        put = corner
+        if folded {
+            foldedAnchor = corner
+            foldedPut = corner
+        } else {
+            anchor = corner
+            put = corner
+        }
         savingPlace?.invalidate()
         savingPlace = nil
         // Written once the move has come to rest, not at every step of it.
@@ -54,8 +79,35 @@ extension Controller {
     }
 
     private func writePlace() {
-        guard let put else { return }
-        try? JSONEncoder().encode(Place(corner: [Double(put.x), Double(put.y)])).write(to: placeFile, options: .atomic)
+        let corner = put.map { [Double($0.x), Double($0.y)] }
+        let foldedCorner = foldedPut.map { [Double($0.x), Double($0.y)] }
+        guard corner != nil || foldedCorner != nil else { return }
+        try? JSONEncoder().encode(Place(corner: corner, foldedCorner: foldedCorner)).write(to: placeFile, options: .atomic)
+    }
+
+    func beginFoldDrag() {
+        guard folded else { return }
+        foldDragStartCorner = NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
+    }
+
+    func moveFoldDrag(from start: NSPoint, to now: NSPoint) {
+        guard folded, let base = foldDragStartCorner else { return }
+        let corner = NSPoint(x: (base.x + now.x - start.x).rounded(), y: (base.y + now.y - start.y).rounded())
+        var frame = panel.frame
+        frame.origin = NSPoint(x: corner.x - frame.width, y: corner.y - frame.height)
+        guard frame.origin != panel.frame.origin else { return }
+        let minW = min(80, frame.width), minH = min(40, frame.height)
+        guard NSScreen.screens.contains(where: { $0.frame.intersection(frame).width >= minW && $0.frame.intersection(frame).height >= minH }) else { return }
+        placed = frame
+        panel.setFrameOrigin(frame.origin)
+        stand(at: corner)
+    }
+
+    func endFoldDrag() {
+        foldDragStartCorner = nil
+        if folded, scriptFile == nil {
+            stepBack()
+        }
     }
 
     /// The window goes where the pointer goes. With Shift held down while the keyboard is here, without a click,
@@ -131,7 +183,8 @@ extension Controller {
         frame.origin = NSPoint(x: corner.x - frame.width, y: corner.y - frame.height)
         guard frame.origin != panel.frame.origin else { return }
         // Never so far off every screen that nothing of it is left to see.
-        guard NSScreen.screens.contains(where: { $0.frame.intersection(frame).width >= 80 && $0.frame.intersection(frame).height >= 40 }) else { return }
+        let minW = min(80, frame.width), minH = min(40, frame.height)
+        guard NSScreen.screens.contains(where: { $0.frame.intersection(frame).width >= minW && $0.frame.intersection(frame).height >= minH }) else { return }
         placed = frame
         panel.setFrameOrigin(frame.origin)
         stand(at: corner)
@@ -141,5 +194,6 @@ extension Controller {
         carrying?.invalidate()
         carrying = nil
         carry = nil
+        foldDragStartCorner = nil
     }
 }

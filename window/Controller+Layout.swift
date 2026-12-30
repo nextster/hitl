@@ -3,19 +3,51 @@
 import AppKit
 
 extension Controller {
-    /// The tiny icon in the corner: the window becomes one line, and back.
+    /// Collection behavior shared by the main panel and picture preview: joins every Space including fullscreen Spaces
+    /// and stays put during Mission Control / Space swipe animations.
+    static let panelBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
+    /// Global ⌃M or the fold button: collapses into a tiny square (returning focus if HITL had it)
+    /// or expands back into the panel (bringing focus to HITL).
     func toggleFold() {
         guard active != nil else { return }
         leaveNote()
         closeLook()
-        folded.toggle()
-        if folded {
+        if !folded {
+            let hadFocus = hasKeyboard || NSApp.isActive
+            if !full { windowMoved() }
+            setDown()
+            folded = true
             wantsActive = false
-            if scriptFile == nil { stepBack() }
+            if full { leaveFull() }
+            refreshChrome()
+            layout()
+            if scriptFile == nil {
+                if hadFocus { stepBack() }
+            } else if scriptedKeyboard {
+                scriptedKeyboard = false
+                keyboardMoved()
+            }
+        } else {
+            if scriptFile == nil, !NSApp.isActive,
+               let front = NSWorkspace.shared.frontmostApplication,
+               front.processIdentifier != getpid() {
+                appBefore = front
+            }
+            if !full { windowMoved() }
+            setDown()
+            folded = false
+            refreshChrome()
+            layout()
+            if scriptFile == nil {
+                launched = true
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+            } else {
+                scriptedKeyboard = true
+                keyboardMoved()
+            }
         }
-        if folded, full { leaveFull() }
-        refreshChrome()
-        layout()
     }
 
     /// The other icon: the window becomes a page over the whole screen, and back. There is no way to put
@@ -52,6 +84,7 @@ extension Controller {
         }
         wantsActive = false
         setDown()
+        globalHotKey?.unregister()
         panel.orderOut(nil)
         if scriptFile == nil { stepBack() }
         // A window put away has no keyboard. A scripted run only counts as having it, and here stops counting.
@@ -70,6 +103,60 @@ extension Controller {
         leaveFull()
         refreshChrome()
         layout()
+        if scriptFile == nil { panel.orderFrontRegardless() }
+    }
+
+    /// Re-attaches the floating overlay onto the current Space if macOS WindowServer left it behind
+    /// during a Space or fullscreen Space transition, without stealing keyboard focus.
+    func keepOnActiveSpace(reason: String) {
+        guard isUp, active != nil, scriptFile == nil else { return }
+        if panel.collectionBehavior != Self.panelBehavior {
+            panel.collectionBehavior = Self.panelBehavior
+        }
+        if full { layout() }
+        let wasKey = panel.isKeyWindow && NSApp.isActive
+        let stuckOccluded = reason == "space_settle" && !panel.occlusionState.contains(.visible) && !wasKey
+        if !panel.isOnActiveSpace || !panel.isVisible || stuckOccluded {
+            let outcome = !panel.isOnActiveSpace ? "reattached_space" : stuckOccluded ? "reattached_occluded" : "ordered_front"
+            ActionJournal.shared.record("hitl.window.recovered", request: active?.id ?? journalLastCheck,
+                                        outcome: outcome, reason: reason, windowNumber: panel.windowNumber)
+            panel.orderOut(nil)
+            if wasKey {
+                panel.makeKeyAndOrderFront(nil)
+            } else {
+                panel.orderFrontRegardless()
+            }
+        } else {
+            panel.orderFrontRegardless()
+        }
+        if isLookUp, let lookPanel {
+            if lookPanel.collectionBehavior != Self.panelBehavior {
+                lookPanel.collectionBehavior = Self.panelBehavior
+            }
+            if !lookPanel.isOnActiveSpace || !lookPanel.isVisible {
+                lookPanel.orderOut(nil)
+            }
+            lookPanel.orderFrontRegardless()
+        }
+    }
+
+    @objc func spaceChanged() {
+        guard isUp, active != nil, scriptFile == nil else { return }
+        spaceChangeToken += 1
+        let token = spaceChangeToken
+        keepOnActiveSpace(reason: "space_change")
+        for delay in [0.15, 0.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.spaceChangeToken == token else { return }
+                self.keepOnActiveSpace(reason: "space_settle")
+            }
+        }
+    }
+
+    @objc func screensChanged() {
+        guard isUp, active != nil, scriptFile == nil else { return }
+        layout()
+        keepOnActiveSpace(reason: "screen_change")
     }
 
     /// A click on an item in the page's list, or on its stroke over the check. What he has answered stays as it is.
@@ -111,6 +198,26 @@ extension Controller {
         let wasVisible = isUp
         if full, let screen = sight(panel.screen ?? NSScreen.main) {
             layoutPage(on: screen)
+        } else if folded {
+            livePageRoom = nil
+            shape(page: nil, top: 0, beside: false)
+            zoom.bounds = NSRect(origin: .zero, size: zoom.frame.size)
+            let size = NSSize(width: foldSquareSize, height: foldSquareSize)
+            scale = 1
+            windowMoved()
+            let corner = foldedAnchor ?? foldedPutInSight ?? defaultFoldedCorner()
+            foldedAnchor = corner
+            let frame = fitted(NSRect(x: corner.x - size.width, y: corner.y - size.height, width: size.width, height: size.height))
+            placed = frame
+            panel.setFrame(frame, display: false)
+            zoom.frame = NSRect(origin: .zero, size: frame.size)
+            zoom.bounds = zoom.frame
+            backdrop.frame = zoom.bounds
+            foldSquare.frame = backdrop.bounds
+            backdrop.layoutSubtreeIfNeeded()
+            markRule()
+            markWay()
+            place(pictures: [], page: .zero, top: 0)
         } else {
             livePageRoom = nil
             widen(to: contentWidth)
@@ -120,12 +227,12 @@ extension Controller {
             zoom.bounds = NSRect(origin: .zero, size: zoom.frame.size)
             // The window is as tall as what it holds, and no taller than its screen has room for: an item taller
             // than that is seen through as much room as there is, and scrolled.
-            boxTall.constant = folded ? 0 : column.fittingSize.height
-            var tall = root.fittingSize.height + (folded ? 0 : barHeight)
+            boxTall.constant = column.fittingSize.height
+            var tall = root.fittingSize.height + barHeight
             let stands = (anchor ?? putInSight).flatMap { corner in
                 NSScreen.screens.first { $0.frame.contains(NSPoint(x: corner.x - panelWidth / 2, y: corner.y - 1)) }
             } ?? NSScreen.main
-            if !folded, let room = sight(stands)?.free.height, tall > room - 8 {
+            if let room = sight(stands)?.free.height, tall > room - 8 {
                 boxTall.constant = max(Controller.leastSeen, boxTall.constant - (tall - (room - 8)))
                 tall = root.fittingSize.height + barHeight
             }
@@ -157,21 +264,26 @@ extension Controller {
         if !wasVisible {
             ActionJournal.shared.record("hitl.window.show", request: active?.id ?? journalLastCheck, outcome: scriptFile == nil ? "show_requested" : "offscreen", reason: "active_check", windowNumber: panel.windowNumber, marked: holds, waiting: tickets.count)
             isUp = true
-            if scriptFile == nil { panel.orderFrontRegardless() }
+            if scriptFile == nil {
+                globalHotKey?.register()
+                panel.orderFrontRegardless()
+            }
         }
     }
 
-    /// The window's two shapes: a small panel as tall as what it holds, or the page.
+    /// The window's shapes: folded compact square, small panel as tall as what it holds, or the fullscreen page.
     private func shape(page: NSSize?, top: CGFloat, beside: Bool, air: CGFloat = 36) {
         let pane = page.map { $0.width - listWidth }
-        if page != nil { NSLayoutConstraint.deactivate(smallOnly) }
+        let compact = page == nil && folded
+        if page != nil || compact { NSLayoutConstraint.deactivate(smallOnly) }
+        barRight.isActive = !compact
         rootLeft.constant = page == nil ? 0 : listWidth
         barLeft.constant = rootLeft.constant
         rootTop.constant = top
         rootWide.constant = pane ?? panelWidth
         headWide.constant = pane.map { $0 - 2 * pageSide } ?? contentWidth
         segmentsWide.constant = headWide.constant
-        if page == nil { NSLayoutConstraint.activate(smallOnly) }
+        if page == nil && !compact { NSLayoutConstraint.activate(smallOnly) }
         let edge = page == nil ? side : pageSide
         root.edgeInsets = NSEdgeInsets(top: page == nil ? 12 : 14, left: edge, bottom: 12, right: edge)
         // The column stands in the middle of the page, and at its left when pictures need the right.

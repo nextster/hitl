@@ -83,11 +83,8 @@ extension Controller {
                     hold(event, { [weak self] in self?.done }) { [weak self] in self?.finish(how: "done") }
                 }
                 return true
-            case 3 where flags.contains(.control):  // ⌃⌘F: the whole screen, and back
+            case 3 where !flags.contains(.option) && !flags.contains(.shift):  // ⌘F (and ⌃⌘F): the whole screen, and back
                 if !event.isARepeat { hold(event, { [weak self] in self?.wide }) { [weak self] in self?.toggleFull() } }
-                return true
-            case 46:  // ⌘M: one line, and back
-                if !event.isARepeat { hold(event, { [weak self] in self?.fold }) { [weak self] in self?.toggleFold() } }
                 return true
             case 9 where !folded:  // ⌘V, wherever in the window the keyboard is
                 paste(from: .general)
@@ -138,6 +135,11 @@ extension Controller {
             case 6 where text.isEditable: back ? text.undoManager?.redo() : text.undoManager?.undo()
             default: return false
             }
+            return true
+        }
+        if flags.contains(.control), !flags.contains(.command), !flags.contains(.option), !flags.contains(.shift),
+           code == 46, globalHotKey?.isRegistered != true {
+            if !event.isARepeat { toggleFold() }
             return true
         }
         if flags.contains(.control) || folded { return false }

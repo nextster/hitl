@@ -34,6 +34,8 @@ final class Backdrop: NSView {
         dropFiles?(sender.draggingPasteboard) ?? false
     }
 
+    /// Folded into the compact square: FoldSquare draws the squircle surface itself.
+    var isFolded = false { didSet { if isFolded != oldValue { needsDisplay = true } } }
     /// The action bar along the bottom; folded, the window has none.
     var bar: CGFloat = barHeight { didSet { needsDisplay = true } }
     /// Where the hairline under the head runs, from the bottom; folded, there is none.
@@ -62,6 +64,7 @@ final class Backdrop: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if isFolded { return }
         if list > 0 {
             Ink.panel.setFill()
             bounds.fill()
@@ -166,7 +169,7 @@ class Tap: NSView {
     var isEnabled = true { didSet { needsDisplay = true } }
     var keysLive = false { didSet { needsDisplay = true } }
     private(set) var isOver = false { didSet { needsDisplay = true } }
-    private(set) var isDown = false { didSet { needsDisplay = true } }
+    fileprivate(set) var isDown = false { didSet { needsDisplay = true } }
     /// Its key is held down: it looks pressed, and letting the key go presses it.
     var isHeld = false { didSet { needsDisplay = true } }
     var looksPressed: Bool { isDown || isHeld }
@@ -507,6 +510,138 @@ final class Glyph: Tap {
     }
 }
 
+/// Compact square shown when the window is folded (⌃M): stays visible on screen without covering content,
+/// expands on click, and can be dragged to park in any corner.
+final class FoldSquare: Tap {
+    var tintColor: NSColor = tint(of: nil) { didSet { if tintColor != oldValue { needsDisplay = true } } }
+    var kind: String? { didSet { if kind != oldValue { needsDisplay = true } } }
+    var totalChecks = 1 { didSet { if totalChecks != oldValue { needsDisplay = true } } }
+    private var icon: NSImage?
+    private var badge: NSImage?
+    private var dragOrigin: NSPoint?
+    private var didDrag = false
+
+    var dragStarted: (() -> Void)?
+    var dragMoved: ((NSPoint, NSPoint) -> Void)?
+    var dragEnded: (() -> Void)?
+
+    func show(agent: String, provider: String = "", bundle: String = "") {
+        let nextIcon = AppMark.icon(of: agent, bundle: bundle)
+        let nextBadge = (!provider.isEmpty && provider != agent) ? AppMark.icon(of: provider) : nil
+        if icon !== nextIcon || badge !== nextBadge {
+            icon = nextIcon
+            badge = nextBadge
+            needsDisplay = true
+        }
+    }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: foldSquareSize, height: foldSquareSize) }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        dragOrigin = NSEvent.mouseLocation
+        didDrag = false
+        dragStarted?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragOrigin else { return super.mouseDragged(with: event) }
+        let now = NSEvent.mouseLocation
+        if !didDrag, hypot(now.x - start.x, now.y - start.y) >= 4 {
+            didDrag = true
+            isDown = false
+        }
+        if didDrag {
+            dragMoved?(start, now)
+        } else {
+            super.mouseDragged(with: event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if didDrag {
+            didDrag = false
+            dragOrigin = nil
+            dragEnded?()
+        } else {
+            dragOrigin = nil
+            super.mouseUp(with: event)
+        }
+    }
+
+    private func kindSymbol() -> String {
+        switch kind {
+        case "action": return "bolt.fill"
+        case "plan": return "list.bullet.clipboard"
+        case "question": return "questionmark.circle"
+        case "result": return "checkmark.circle"
+        case "explain": return "lightbulb.fill"
+        default: return "checklist"
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let radius: CGFloat = 14
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        let fill = looksPressed ? Ink.rule : isOver ? Ink.hover : Ink.panel
+        fill.setFill()
+        shape.fill()
+        let border = Ink.edge.blended(withFraction: isOver || looksPressed ? 0.65 : 0.35, of: tintColor) ?? Ink.edge
+        border.setStroke()
+        shape.stroke()
+
+        if let icon {
+            let side: CGFloat = 26
+            let rect = NSRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(),
+                              width: side, height: side)
+            icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                      respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            if let badge {
+                let bSide: CGFloat = 13
+                let pad: CGFloat = 1.5
+                let bx = rect.maxX - bSide + 3
+                let by = rect.minY - 2
+                fill.setFill()
+                NSBezierPath(roundedRect: NSRect(x: bx - pad, y: by - pad, width: bSide + pad * 2, height: bSide + pad * 2),
+                             xRadius: 3.5, yRadius: 3.5).fill()
+                badge.draw(in: NSRect(x: bx, y: by, width: bSide, height: bSide), from: .zero, operation: .sourceOver, fraction: 1,
+                           respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            }
+        } else {
+            let setup = NSImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+                .applying(.init(paletteColors: [tintColor]))
+            if let symbol = NSImage(systemSymbolName: kindSymbol(), accessibilityDescription: title)?.withSymbolConfiguration(setup) {
+                symbol.draw(in: NSRect(x: (bounds.midX - symbol.size.width / 2).rounded(),
+                                       y: (bounds.midY - symbol.size.height / 2).rounded(),
+                                       width: symbol.size.width, height: symbol.size.height))
+            }
+        }
+
+        if totalChecks > 1 {
+            let label = totalChecks > 99 ? "99+" : "\(totalChecks)"
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Ink.panel]
+            let textSize = (label as NSString).size(withAttributes: attrs)
+            let pillH: CGFloat = 15
+            let pillW = max(pillH, textSize.width.rounded(.up) + 8)
+            let pill = NSRect(x: bounds.maxX - pillW - 3.5, y: bounds.maxY - pillH - 3.5, width: pillW, height: pillH)
+            fill.setFill()
+            NSBezierPath(roundedRect: pill.insetBy(dx: -1.5, dy: -1.5), xRadius: (pillH + 3) / 2, yRadius: (pillH + 3) / 2).fill()
+            tintColor.setFill()
+            NSBezierPath(roundedRect: pill, xRadius: pillH / 2, yRadius: pillH / 2).fill()
+            (label as NSString).draw(at: NSPoint(x: (pill.midX - textSize.width / 2).rounded(),
+                                                 y: (pill.midY - textSize.height / 2).rounded()), withAttributes: attrs)
+        } else {
+            let dot: CGFloat = 8
+            let rect = NSRect(x: bounds.maxX - dot - 5, y: bounds.maxY - dot - 5, width: dot, height: dot)
+            fill.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: -1.5, dy: -1.5)).fill()
+            tintColor.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+    }
+}
+
 /// A line of the page's list: an item of the check with the colour of its answer, or a check
 /// that waits with what it is about. A click goes there.
 final class Entry: Tap {
@@ -760,7 +895,7 @@ final class AppMark: NSView {
         return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
-    private static func icon(of name: String, bundle: String = "") -> NSImage? {
+    static func icon(of name: String, bundle: String = "") -> NSImage? {
         guard !name.isEmpty || !bundle.isEmpty else { return nil }
         let key = "\(name)|\(bundle)"
         if let known = icons[key] { return known }

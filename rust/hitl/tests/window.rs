@@ -982,3 +982,58 @@ fn focusing_the_comment_requests_app_activation_and_leaving_or_folding_clears_it
     assert_eq!((folded["folded"].as_bool(), folded["editing"].as_bool(), folded["wantsActive"].as_bool()),
                (Some(true), Some(false), Some(false)));
 }
+
+#[test]
+fn folding_shrinks_into_compact_square_and_toggles_focus() {
+    let case = Case::new("fold-square");
+    case.queue(&["--title", "Первая", "--kind", "action", "--check", "1. Проверить"]);
+    case.queue(&["--title", "Вторая", "--kind", "plan", "--check", "1. Утвердить"]);
+    case.play(&[
+        "keyboard".into(),
+        dump(&case, "open.json"),
+        "toggle-fold".into(),
+        dump(&case, "folded.json"),
+        "toggle-fold".into(),
+        dump(&case, "unfolded.json"),
+        "click Свернуть".into(),
+        dump(&case, "folded_click.json"),
+        "click Развернуть".into(),
+        dump(&case, "unfolded_click.json"),
+        "toggle-full".into(),
+        dump(&case, "full.json"),
+        "toggle-fold".into(),
+        dump(&case, "folded_from_full.json"),
+    ]);
+
+    let opened = case.seen("open.json");
+    let folded = case.seen("folded.json");
+    let unfolded = case.seen("unfolded.json");
+    let folded_click = case.seen("folded_click.json");
+    let unfolded_click = case.seen("unfolded_click.json");
+    let full = case.seen("full.json");
+    let folded_from_full = case.seen("folded_from_full.json");
+
+    assert_eq!(opened["window"][0].as_f64(), Some(620.0));
+    assert_eq!(opened["keysLive"].as_bool(), Some(true));
+
+    assert_eq!(folded["folded"].as_bool(), Some(true));
+    assert_eq!(folded["window"], json!([48, 48]));
+    assert_eq!(folded["height"].as_f64(), Some(48.0));
+    assert_eq!(folded["keysLive"].as_bool(), Some(false));
+    // Folded square parks near the top-right edge instead of floating in the middle over content.
+    assert!(folded["frame"][0].as_f64().unwrap() > opened["frame"][0].as_f64().unwrap());
+
+    // Expanding restores the 620pt panel at its original frame and transfers focus to HITL.
+    assert_eq!(unfolded["folded"].as_bool(), Some(false));
+    assert_eq!(unfolded["window"][0].as_f64(), Some(620.0));
+    assert_eq!(unfolded["frame"], opened["frame"]);
+    assert_eq!(unfolded["keysLive"].as_bool(), Some(true));
+
+    assert_eq!((folded_click["folded"].as_bool(), folded_click["window"].clone(), folded_click["keysLive"].as_bool()),
+               (Some(true), json!([48, 48]), Some(false)));
+    assert_eq!((unfolded_click["folded"].as_bool(), unfolded_click["keysLive"].as_bool()), (Some(false), Some(true)));
+
+    assert_eq!((full["full"].as_bool(), full["folded"].as_bool()), (Some(true), Some(false)));
+    assert_eq!((folded_from_full["full"].as_bool(), folded_from_full["folded"].as_bool(), folded_from_full["window"].clone()),
+               (Some(false), Some(true), json!([48, 48])));
+}

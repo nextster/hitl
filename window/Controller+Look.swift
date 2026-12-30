@@ -63,7 +63,7 @@ extension Controller {
             made.hidesOnDeactivate = false
             made.isFloatingPanel = true
             made.isReleasedWhenClosed = false
-            made.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            made.collectionBehavior = Self.panelBehavior
             made.appearance = NSAppearance(named: .darkAqua)
             let card = Preview()
             card.close = { [weak self] in self?.closeLook() }

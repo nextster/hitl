@@ -90,6 +90,7 @@ extension Controller {
             if !full { windowMoved() }
             hide()
             anchor = nil  // the next batch of checks comes up where he put the window, or in the middle of the screen
+            foldedAnchor = nil
             folded = false  // and unfolded, in the small window
             full = false
             closeLook()
@@ -103,6 +104,9 @@ extension Controller {
             return
         }
         emptySince = nil
+        if isUp, scriptFile == nil, (!panel.isOnActiveSpace || !panel.isVisible) {
+            keepOnActiveSpace(reason: "reload_guard")
+        }
         hearPhone()
         refreshChrome()
         writeProgress()
