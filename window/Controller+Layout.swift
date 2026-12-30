@@ -106,8 +106,9 @@ extension Controller {
         if scriptFile == nil { panel.orderFrontRegardless() }
     }
 
-    /// Re-attaches the floating overlay onto the current Space if macOS WindowServer left it behind
-    /// during a Space or fullscreen Space transition, without stealing keyboard focus.
+    /// Re-attaches the floating overlay onto the current Space only if macOS WindowServer actually
+    /// stranded or occluded it during a Space or fullscreen Space transition, without stealing focus
+    /// or triggering unnecessary reorder flickers when it is already visible.
     func keepOnActiveSpace(reason: String) {
         guard isUp, active != nil, scriptFile == nil else { return }
         if panel.collectionBehavior != Self.panelBehavior {
@@ -115,8 +116,9 @@ extension Controller {
         }
         if full { layout() }
         let wasKey = panel.isKeyWindow && NSApp.isActive
+        let stranded = !panel.isOnActiveSpace || !panel.isVisible
         let stuckOccluded = reason == "space_settle" && !panel.occlusionState.contains(.visible) && !wasKey
-        if !panel.isOnActiveSpace || !panel.isVisible || stuckOccluded {
+        if stranded || stuckOccluded {
             let outcome = !panel.isOnActiveSpace ? "reattached_space" : stuckOccluded ? "reattached_occluded" : "ordered_front"
             ActionJournal.shared.record("hitl.window.recovered", request: active?.id ?? journalLastCheck,
                                         outcome: outcome, reason: reason, windowNumber: panel.windowNumber)
@@ -126,8 +128,6 @@ extension Controller {
             } else {
                 panel.orderFrontRegardless()
             }
-        } else {
-            panel.orderFrontRegardless()
         }
         if isLookUp, let lookPanel {
             if lookPanel.collectionBehavior != Self.panelBehavior {
@@ -135,8 +135,8 @@ extension Controller {
             }
             if !lookPanel.isOnActiveSpace || !lookPanel.isVisible {
                 lookPanel.orderOut(nil)
+                lookPanel.orderFrontRegardless()
             }
-            lookPanel.orderFrontRegardless()
         }
     }
 
@@ -144,12 +144,11 @@ extension Controller {
         guard isUp, active != nil, scriptFile == nil else { return }
         spaceChangeToken += 1
         let token = spaceChangeToken
-        keepOnActiveSpace(reason: "space_change")
-        for delay in [0.15, 0.5] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.spaceChangeToken == token else { return }
-                self.keepOnActiveSpace(reason: "space_settle")
-            }
+        // Wait for the Space swipe animation to finish before checking: touching orderFrontRegardless
+        // while already visible causes a ~18ms WindowServer blink.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, self.spaceChangeToken == token else { return }
+            self.keepOnActiveSpace(reason: "space_settle")
         }
     }
 
