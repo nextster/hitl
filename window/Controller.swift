@@ -65,6 +65,8 @@ final class Controller: NSObject {
     /// is the window's guess.
     var livePageRoom: (item: String, tall: CGFloat, said: Bool)?
     let fold = Glyph("Свернуть")
+    /// Compact square shown when the window is folded (⌃M).
+    let foldSquare = FoldSquare("Развернуть")
     let picturesGrid = NSStackView()
     /// The lines of the item he copies with a click, under its pictures.
     let copiesColumn = NSStackView()
@@ -133,6 +135,7 @@ final class Controller: NSObject {
     var rootTop: NSLayoutConstraint!
     var rootWide: NSLayoutConstraint!
     var barLeft: NSLayoutConstraint!
+    var barRight: NSLayoutConstraint!
     var headWide: NSLayoutConstraint!
     var segmentsWide: NSLayoutConstraint!
     /// What holds only in a small window: it is as tall as what it holds.
@@ -145,6 +148,15 @@ final class Controller: NSObject {
     /// Where he moved the window to, by the mouse or with Shift held: «там, куда я его передвинул».
     /// Kept in a file, so the checks to come open there too.
     var put: NSPoint?
+    /// Where the folded square's top right corner stands while folded, and where he dragged it to.
+    var foldedAnchor: NSPoint?
+    var foldedPut: NSPoint?
+    /// Corner captured when dragging the folded square starts.
+    var foldDragStartCorner: NSPoint?
+    /// Generation counter for debounced Space-switch visibility recovery.
+    var spaceChangeToken = 0
+    /// System-wide ⌃M shortcut active while the panel is visible.
+    var globalHotKey: GlobalHotKey?
     /// The frame the window was last given here: found elsewhere, he has dragged it.
     var placed: NSRect?
     /// Whether the window is up. A scripted run never puts its window on the screen and still has to know.
@@ -252,7 +264,7 @@ final class Controller: NSObject {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = Self.panelBehavior
         // The window is moved by its own code. Left to the system as «movable by its background» it did not
         // move in his hands at all, whatever each view answered about itself.
         panel.isMovableByWindowBackground = false
@@ -286,16 +298,27 @@ final class Controller: NSObject {
             NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved), name: name, object: panel)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(windowMoved), name: NSWindow.didMoveNotification, object: panel)
-        if let place = try? JSONDecoder().decode(Place.self, from: Data(contentsOf: placeFile)), place.corner.count == 2 {
-            put = NSPoint(x: place.corner[0], y: place.corner[1])
+        if let place = try? JSONDecoder().decode(Place.self, from: Data(contentsOf: placeFile)) {
+            if let corner = place.corner, corner.count == 2 {
+                put = NSPoint(x: corner[0], y: corner[1])
+            }
+            if let corner = place.foldedCorner, corner.count == 2 {
+                foldedPut = NSPoint(x: corner[0], y: corner[1])
+            }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(cameForward), name: NSApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(finishedLaunching), name: NSApplication.didFinishLaunchingNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(journalVisibility), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
         NotificationCenter.default.addObserver(self, selector: #selector(journalClose), name: NSWindow.willCloseNotification, object: panel)
         NotificationCenter.default.addObserver(self, selector: #selector(journalTermination), name: NSApplication.willTerminateNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(otherCameForward(_:)),
                                                           name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged),
+                                                          name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        if scriptFile == nil {
+            globalHotKey = GlobalHotKey { [weak self] in self?.toggleFold() }
+        }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.reload() }
         // What he does on the phone is a small file here, written the moment the app says it: looked at thirty
         // times a second it is in the window before he looks up from the phone. A scripted run looks when its
@@ -327,6 +350,7 @@ final class Controller: NSObject {
     }
 
     @objc private func journalTermination() {
+        globalHotKey?.unregister()
         capture?.cancel()
         ActionJournal.shared.record("hitl.panel.exit", request: active?.id ?? journalLastCheck,
                                     outcome: "exiting", reason: "appkit_terminate", windowNumber: panel.windowNumber, marked: holds, waiting: tickets.count)
@@ -357,10 +381,15 @@ final class Controller: NSObject {
         count.setContentHuggingPriority(.required, for: .horizontal)
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
         fold.press = { [weak self] in self?.toggleFold() }
+        foldSquare.press = { [weak self] in self?.toggleFold() }
+        foldSquare.dragStarted = { [weak self] in self?.beginFoldDrag() }
+        foldSquare.dragMoved = { [weak self] start, now in self?.moveFoldDrag(from: start, to: now) }
+        foldSquare.dragEnded = { [weak self] in self?.endFoldDrag() }
+        foldSquare.isHidden = true
         wide.symbol = "arrow.up.left.and.arrow.down.right"
         wide.press = { [weak self] in self?.toggleFull() }
-        wide.toolTip = "На весь экран, ⌃⌘F"
-        fold.toolTip = "Свернуть в строку, ⌘M"
+        wide.toolTip = "На весь экран, ⌘F"
+        fold.toolTip = "Свернуть в значок, ⌃M"
         let named = NSStackView(views: [project, who])
         named.orientation = .horizontal
         named.alignment = .centerY
@@ -517,12 +546,16 @@ final class Controller: NSObject {
 
         backdrop.addSubview(root)
         backdrop.addSubview(bar)
+        foldSquare.translatesAutoresizingMaskIntoConstraints = true
+        foldSquare.autoresizingMask = [.width, .height]
+        backdrop.addSubview(foldSquare)
         rootLeft = root.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor)
         rootTop = root.topAnchor.constraint(equalTo: backdrop.topAnchor)
         rootWide = root.widthAnchor.constraint(equalToConstant: panelWidth)
         barLeft = bar.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor)
+        barRight = bar.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor)
         smallOnly = [root.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor), root.bottomAnchor.constraint(equalTo: bar.topAnchor)]
-        NSLayoutConstraint.activate([rootLeft, rootTop, rootWide, barLeft, bar.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
+        NSLayoutConstraint.activate([rootLeft, rootTop, rootWide, barLeft, barRight,
                                      bar.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor)] + smallOnly)
         barTall = bar.heightAnchor.constraint(equalToConstant: barHeight)
         barTall.isActive = true

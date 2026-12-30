@@ -235,6 +235,8 @@ extension Controller {
         case "away":
             closeLook()
             stepAside()
+        case "toggle-fold": toggleFold()
+        case "toggle-full": toggleFull()
         case "scroll": _ = turn(-CGFloat(Double(argument) ?? 0))
         case "snap-look": snapshotLook(to: argument)
         case "reload": reload()  // the look at the queue that a timer takes every second
@@ -364,7 +366,7 @@ extension Controller {
                          keys: (picturesBeside ? gallery : pictures).map(\.key) + copyTaps.map(\.key) + linkTaps.map(\.key) + textKeys.map(\.key) + answerRows.map(\.key), queue: queueTaps.map(\.title),
                          editing: isEditingNote, wantsActive: wantsActive, nonactivating: panel.styleMask.contains(.nonactivatingPanel),
                          note: note.string, noteHeight: Double(note.frame.height),
-                         height: Double(root.fittingSize.height + (folded ? 0 : barHeight)),
+                         height: Double(folded ? foldSquareSize : root.fittingSize.height + barHeight),
                          hint: hint.stringValue, doneEnabled: done.isEnabled, opened: opened, ran: ran, browsed: browsed,
                          hasKeyboard: panel.isKeyWindow || NSApp.isActive, keysLive: hasKeyboard, held: held?.tap()?.title ?? "",
                          pictures: pictures.map(\.title), folded: folded,

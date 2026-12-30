@@ -33,6 +33,8 @@ let screenStandIn: NSSize? = {
 /// they are 20 since the redesign of 2026-10-20, «Всё по одной линии слева»: the task, the question, the answers
 /// and the comment start at one edge, where they started at two.
 let panelWidth: CGFloat = 620
+/// Side length of the compact square shown when the window is folded (⌃M).
+let foldSquareSize: CGFloat = 48
 let side: CGFloat = 20
 let contentWidth: CGFloat = panelWidth - 2 * side
 /// How wide the item's column stands now, in the window's own points: as in the small window, or on the whole
@@ -288,9 +290,10 @@ struct Progress: Codable {
     var waiting: Int
 }
 
-/// The top right corner of the small window, where he put it.
+/// The top right corners where he put the small window and the folded square.
 struct Place: Codable {
-    var corner: [Double]
+    var corner: [Double]?
+    var foldedCorner: [Double]?
 }
 
 /// What `hitl check` reads to know that a window is up and of which version.

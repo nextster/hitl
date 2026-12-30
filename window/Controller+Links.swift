@@ -138,7 +138,7 @@ extension Controller {
 
     /// Hands the keyboard back to the app he was in.
     func stepBack() {
-        guard NSApp.isActive else { return }
+        guard NSApp.isActive || panel.isKeyWindow else { return }
         handedBackAt = Date()
         if let app = appBefore, !app.isTerminated {
             NSApp.yieldActivation(to: app)

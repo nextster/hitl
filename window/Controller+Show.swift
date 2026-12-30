@@ -239,33 +239,43 @@ extension Controller {
         if changed { layout() }
     }
 
-    /// Shows what the item has and, folded, only the first line.
+    /// Shows what the item has, or when folded only the compact square badge.
     func arrange() {
         for view in body {
             // On the page the pictures stand large at its right and the waiting checks are in its list.
             let wanted = !folded && (shown[ObjectIdentifier(view)] ?? true) && !(picturesBeside && view === picturesGrid) && !(full && view === queueRow)
             if view.isHidden == wanted { view.isHidden = !wanted }
         }
+        if root.isHidden != folded { root.isHidden = folded }
+        if foldSquare.isHidden == folded { foldSquare.isHidden = !folded }
+        backdrop.isFolded = folded
         if box.isHidden != folded { box.isHidden = folded }
-        // Folded into a line, the head is that line: the folder under the name goes, and the icon is as tall as the tag.
         let withOrigin = !folded && !origin.from.isEmpty
         if origin.isHidden == withOrigin { origin.isHidden = !withOrigin }
         if headWithOrigin.first?.isActive != withOrigin {
             NSLayoutConstraint.deactivate(withOrigin ? headWithoutOrigin : headWithOrigin)
             NSLayoutConstraint.activate(withOrigin ? headWithOrigin : headWithoutOrigin)
         }
-        app.tall = folded ? AppMark.inLine : AppMark.inHead
-        nameAfterIcon.constant = app.isHidden ? -app.intrinsicContentSize.width : folded ? 8 : 11
+        app.tall = AppMark.inHead
+        nameAfterIcon.constant = app.isHidden ? -app.intrinsicContentSize.width : 11
         if bar.isHidden != folded { bar.isHidden = folded }
         barTall.constant = folded ? 0 : barHeight
         backdrop.bar = folded ? 0 : barHeight
         wide.isHidden = folded
         wide.symbol = full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
         wide.title = full ? "В окно" : "На весь экран"
-        wide.toolTip = full ? "Обратно в окно, ⌃⌘F" : "На весь экран, ⌃⌘F"
+        wide.toolTip = full ? "Обратно в окно, ⌘F" : "На весь экран, ⌘F"
         fold.symbol = folded ? "chevron.down" : "chevron.up"
         fold.title = folded ? "Развернуть" : "Свернуть"
-        fold.toolTip = folded ? "Развернуть, ⌘M" : "Свернуть в строку, ⌘M"
+        fold.toolTip = folded ? "Развернуть, ⌃M" : "Свернуть в значок, ⌃M"
+        if let ticket = active {
+            foldSquare.tintColor = tint(of: itemKind)
+            foldSquare.kind = itemKind
+            foldSquare.totalChecks = max(1, tickets.count)
+            foldSquare.show(agent: ticket.agent ?? "", provider: ticket.provider ?? "", bundle: ticket.appBundle ?? "")
+            let summary = [ticket.title, kindLabel.stringValue, count.stringValue].filter { !$0.isEmpty }.joined(separator: " · ")
+            foldSquare.toolTip = summary.isEmpty ? "Развернуть HITL, ⌃M" : "\(summary) — ⌃M развернуть"
+        }
     }
 
     /// The colour of an item's answer. An answer in his own words is an answer: it takes the check's colour, not the colour of a "no".
