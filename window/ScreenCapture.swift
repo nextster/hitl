@@ -50,17 +50,38 @@ final class ScreenCapture: NSObject {
             .appendingPathExtension(video ? "mp4" : "png")
     }
 
+    private var xcrunURL: URL {
+        if scriptFile != nil, let override = environment["CONVEYOR_WINDOW_XCRUN"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        return URL(fileURLWithPath: "/usr/bin/xcrun")
+    }
+
+    private var usesFixture: Bool {
+        scriptFile != nil && environment["CONVEYOR_WINDOW_XCRUN"]?.isEmpty != false
+    }
+
     func start(_ completion: @escaping (URL?, String?) -> Void) {
         finished = completion
-        if scriptFile != nil {
+        if usesFixture {
             if !video { useFixture(shotStandIn) }
             return
         }
         if !video { timeout() }
         switch target {
         case .phone(let udid):
-            launch(["devicectl", "device", "capture", video ? "screenrecording" : "screenshot",
-                    "--device", udid, "--destination", file.path])
+            if video {
+                launch(["devicectl", "device", "capture", "screenrecording",
+                        "--device", udid, "--destination", file.path])
+            } else {
+                activePhoneDisplay(udid: udid) { [weak self] displayId in
+                    guard let self, self.finished != nil else { return }
+                    var arguments = ["devicectl", "device", "capture", "screenshot",
+                                     "--device", udid, "--destination", self.file.path]
+                    if let displayId { arguments += ["--display-unique-id", displayId] }
+                    self.launch(arguments)
+                }
+            }
         case .simulator(let udid):
             let command = ["simctl", "io", udid] + (video ? ["recordVideo", "--codec=h264"] : ["screenshot"])
             // Keep the default display when possible. With two active displays simctl returns EINVAL.
@@ -73,6 +94,85 @@ final class ScreenCapture: NSObject {
         }
     }
 
+    private func activePhoneDisplay(udid: String, completion: @escaping (String?) -> Void) {
+        let report = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hitl-displays-\(UUID().uuidString).json")
+        let process = Process()
+        child = process
+        process.executableURL = xcrunURL
+        process.arguments = ["devicectl", "device", "info", "displays",
+                             "--device", udid, "--timeout", "5", "--json-output", report.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self, report] process in
+            let data = process.terminationStatus == 0 ? (try? Data(contentsOf: report)) : nil
+            try? FileManager.default.removeItem(at: report)
+            let display = data.flatMap(ScreenCapture.selectPhoneDisplay)
+            DispatchQueue.main.async {
+                guard let self, self.finished != nil else { return }
+                completion(display)
+            }
+        }
+        do {
+            try ActionJournal.shared.launch(process, purpose: "phone_displays", request: ticket)
+        } catch {
+            try? FileManager.default.removeItem(at: report)
+            completion(nil)
+        }
+    }
+
+    /// Picks the active integrated display's `uniqueId` when it differs from the device's primary display
+    /// (e.g. an unfolded foldable iPhone whose primary outer screen is off while the inner screen is active).
+    /// Returns `nil` when devicectl's default primary display should be captured.
+    static func selectPhoneDisplay(from data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = root["result"] as? [String: Any],
+              let rawDisplays = result["displays"] as? [[String: Any]]
+        else { return nil }
+
+        struct Display {
+            let uniqueId: String?
+            let primary: Bool
+            let active: Bool
+            let backlightState: String?
+            let integrated: Bool?
+        }
+
+        let displays = rawDisplays.map { item -> Display in
+            let integrated: Bool?
+            if let type = item["type"] as? [String: Any] {
+                integrated = type["integrated"] != nil
+            } else if let type = item["type"] as? String {
+                integrated = type == "integrated"
+            } else {
+                integrated = nil
+            }
+            let uniqueId = (item["uniqueId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return Display(
+                uniqueId: uniqueId,
+                primary: item["primary"] as? Bool ?? false,
+                active: item["active"] as? Bool ?? false,
+                backlightState: item["backlightState"] as? String,
+                integrated: integrated
+            )
+        }
+
+        let hasTypeInfo = displays.contains { $0.integrated != nil }
+        let candidates = hasTypeInfo ? displays.filter { $0.integrated == true } : displays
+        guard candidates.count > 1 else { return nil }
+
+        let groups: [[Display]] = [
+            candidates.filter { $0.active && $0.backlightState == "activeOn" },
+            candidates.filter { $0.active },
+            candidates.filter { $0.backlightState != nil && $0.backlightState != "off" },
+        ]
+        for group in groups where !group.isEmpty {
+            if group.contains(where: { $0.primary }) { return nil }
+            if let uniqueId = group.compactMap(\.uniqueId).first { return uniqueId }
+        }
+        return nil
+    }
+
     private func useFixture(_ path: String?) {
         guard let path, (try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: file)) != nil
         else { return complete("Нет тестового файла") }
@@ -82,7 +182,7 @@ final class ScreenCapture: NSObject {
     private func launch(_ arguments: [String], onInvalidArgument retry: [String]? = nil) {
         let process = Process()
         child = process
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.executableURL = xcrunURL
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -106,7 +206,7 @@ final class ScreenCapture: NSObject {
     func stop() {
         guard video, !stopping, finished != nil else { return }
         stopping = true
-        if scriptFile != nil { return useFixture(environment["CONVEYOR_WINDOW_VIDEO"]) }
+        if usesFixture { return useFixture(environment["CONVEYOR_WINDOW_VIDEO"]) }
         if let child, child.isRunning { child.interrupt() }
         if let stream { stopStream(stream) }
         timeout()
