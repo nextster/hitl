@@ -613,6 +613,100 @@ fn first_line(text: &str) -> String {
     text.trim().lines().next().unwrap_or("").to_string()
 }
 
+/// T3 IDs can be UUIDs or have a prefix such as `mcp:`. They are CLI operands, never paths or options.
+pub fn t3_thread_id(thread: &str) -> bool {
+    // T3 encodes the command's separators in delegated IDs. Keep the literal %3A for both transports.
+    if let Some(task) = thread.strip_prefix("thread:delegated-task:").filter(|task| task.contains('%')) {
+        return task.split("%3A").all(plain_id);
+    }
+    thread.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && thread.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
+}
+
+fn t3_base_dir(environment: &Env) -> Option<PathBuf> {
+    if let Some(base) = environment.get("T3CODE_HOME") {
+        return (!base.is_empty()).then(|| PathBuf::from(base));
+    }
+    environment.get("HOME").filter(|home| !home.is_empty()).map(|home| PathBuf::from(home).join(".t3"))
+}
+
+fn opencode_session_id(text: &str) -> bool {
+    text.len() > 3 && text.starts_with("ses") && plain_id(&text[3..])
+}
+
+/// OpenCode runs as a shared background daemon (`opencode-cli serve --service`), so commands started from an
+/// OpenCode thread hosted in T3 Code inherit `OPENCODE_SESSION_ID` without `T3CODE_THREAD_ID`.
+fn t3_opencode_thread(environment: &Env) -> Option<(String, bool)> {
+    let asker = environment.get("OPENCODE_SESSION_ID")?.as_str();
+    if !opencode_session_id(asker) {
+        return None;
+    }
+    let db_path = t3_base_dir(environment)?.join("userdata/statev2.sqlite");
+    if !db_path.exists() {
+        return None;
+    }
+    let connection = read_only(&db_path, 0.5).ok()?;
+    let lookup = |session: &str| -> Option<String> {
+        let thread: String = connection.query_row(
+            "select pt.thread_id
+             from orchestration_v2_projection_provider_threads pt
+             join orchestration_v2_projection_threads t on t.thread_id = pt.thread_id
+             where pt.driver = 'opencode'
+               and (case when json_valid(pt.payload_json) then json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') end) = ?1
+               and t.deleted_at is null
+             order by (t.active_provider_thread_id = pt.provider_thread_id) desc,
+                      (t.archived_at is null) desc,
+                      pt.updated_at desc
+             limit 1",
+            [session],
+            |row| row.get(0),
+        ).ok()?;
+        t3_thread_id(&thread).then_some(thread)
+    };
+    if let Some(thread) = lookup(asker) {
+        return Some((thread, false));
+    }
+    let oc_db = opencode_state(environment);
+    if !oc_db.exists() {
+        return None;
+    }
+    let oc = read_only(&oc_db, 1.0).ok()?;
+    let mut current = asker.to_string();
+    let mut seen = vec![current.clone()];
+    for _ in 0..8 {
+        let mut parent = None;
+        for table in ["session_v2", "session"] {
+            let query = format!("select parent_id from {table} where id = ?");
+            if let Ok(found) = oc.query_row(&query, [&current], |row| Ok(row.get::<_, Option<String>>(0).ok().flatten())) {
+                parent = Some(found.unwrap_or_default());
+                break;
+            }
+        }
+        let Some(next) = parent.map(|p| p.trim().to_string()).filter(|p| opencode_session_id(p) && !seen.contains(p)) else {
+            break;
+        };
+        if let Some(thread) = lookup(&next) {
+            return Some((thread, true));
+        }
+        seen.push(next.clone());
+        current = next;
+    }
+    None
+}
+
+/// The T3 thread that owns this command (`(thread_id, via_helper)`), from `T3CODE_THREAD_ID` or by matching an
+/// OpenCode daemon session in T3's orchestration database.
+pub fn t3_target(environment: &Env) -> Option<(String, bool)> {
+    if let Some(thread) = environment.get("T3CODE_THREAD_ID") {
+        return (!thread.is_empty()).then(|| (thread.clone(), false));
+    }
+    t3_opencode_thread(environment)
+}
+
+pub fn t3_thread(environment: &Env) -> Option<String> {
+    t3_target(environment).map(|(thread, _)| thread)
+}
+
 /// A T3 thread's title comes from the orchestration projection, not its provider session.
 pub(crate) fn t3_title(thread: &str, base: Option<&str>) -> Option<String> {
     let base = base.filter(|path| !path.is_empty()).map(PathBuf::from).unwrap_or_else(|| user_home().join(".t3"));
@@ -692,8 +786,9 @@ pub fn chat_title(environment: &Env) -> String {
     if let Some(named) = environment.get("CONVEYOR_CHAT") {
         return named.trim().to_string();
     }
-    if let Some(thread) = environment.get("T3CODE_THREAD_ID").filter(|id| !id.is_empty()) {
-        return t3_title(thread, environment.get("T3CODE_HOME").map(String::as_str)).unwrap_or_default();
+    if let Some(thread) = t3_thread(environment) {
+        let base = t3_base_dir(environment);
+        return t3_title(&thread, base.as_deref().and_then(Path::to_str)).unwrap_or_default();
     }
     for kept in claude_sessions(environment) {
         let title = text_of(&kept, "title").trim();
@@ -764,8 +859,7 @@ fn provider_from_env(environment: &Env) -> String {
 
 /// Which app owns the chat that issued the check.
 pub fn agent(environment: &Env) -> String {
-    let set = |name: &str| environment.get(name).is_some_and(|value| !value.is_empty());
-    if set("T3CODE_THREAD_ID") {
+    if t3_thread(environment).is_some() {
         return "T3 Code".into();
     }
     provider_from_env(environment)
@@ -773,14 +867,15 @@ pub fn agent(environment: &Env) -> String {
 
 /// Which agent provider runs inside a host app (e.g. Antigravity, Claude or Codex inside T3 Code), or "".
 pub fn provider(environment: &Env) -> String {
-    let Some(thread) = environment.get("T3CODE_THREAD_ID").filter(|id| !id.is_empty()) else {
+    let Some(thread) = t3_thread(environment) else {
         return String::new();
     };
     let from_env = provider_from_env(environment);
     if !from_env.is_empty() {
         return from_env;
     }
-    t3_provider(thread, environment.get("T3CODE_HOME").map(String::as_str)).unwrap_or_default()
+    let base = t3_base_dir(environment);
+    t3_provider(&thread, base.as_deref().and_then(Path::to_str)).unwrap_or_default()
 }
 
 /// Terminal emulators whose bundle IDs should not stand in for an agent app icon.
@@ -815,6 +910,9 @@ pub fn safe_bundle_id(bundle: &str) -> bool {
 /// The macOS bundle identifier of the GUI app that spawned this command (`__CFBundleIdentifier`), ignoring
 /// generic terminal emulators. Lets the window resolve icons automatically for new Mac apps.
 pub fn app_bundle(environment: &Env) -> String {
+    if !environment.contains_key("T3CODE_THREAD_ID") && t3_opencode_thread(environment).is_some() {
+        return String::new();
+    }
     let Some(raw) = environment.get("__CFBundleIdentifier") else { return String::new() };
     let trimmed = raw.trim();
     if !safe_bundle_id(trimmed) || TERMINAL_BUNDLES.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
@@ -1063,5 +1161,77 @@ mod tests {
         assert_eq!(app_bundle(&term), "");
         let hostile = Env::from([("__CFBundleIdentifier".into(), "../../etc/passwd".into())]);
         assert_eq!(app_bundle(&hostile), "");
+    }
+
+    #[test]
+    fn opencode_daemon_sessions_resolve_to_t3_threads_and_keep_standalone_separate() {
+        let root = std::env::temp_dir().join(format!("hitl-t3-opencode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".t3/userdata")).unwrap();
+        let t3_db = rusqlite::Connection::open(root.join(".t3/userdata/statev2.sqlite")).unwrap();
+        t3_db.execute_batch(
+            "create table orchestration_v2_projection_threads (
+                 thread_id text primary key, title text, default_provider text,
+                 active_provider_thread_id text, archived_at text, deleted_at text
+             );
+             create table orchestration_v2_projection_provider_threads (
+                 provider_thread_id text primary key, thread_id text, driver text,
+                 updated_at text, payload_json text
+             );
+             insert into orchestration_v2_projection_threads values (
+                 'f99b99dc-b8be-418a-aec7-27790a1056fe', 'Плееры с HDRezka API', 'opencode',
+                 'provider-thread:lead', null, null
+             );
+             insert into orchestration_v2_projection_provider_threads values (
+                 'provider-thread:lead', 'f99b99dc-b8be-418a-aec7-27790a1056fe', 'opencode',
+                 '2026-12-31T12:49:12Z', '{\"nativeThreadRef\":{\"driver\":\"opencode\",\"nativeId\":\"ses_t3\"}}'
+             );"
+        ).unwrap();
+        drop(t3_db);
+        let oc_db_path = root.join("opencode.db");
+        let oc_db = rusqlite::Connection::open(&oc_db_path).unwrap();
+        oc_db.execute_batch(
+            "create table session_v2 (id text primary key, parent_id text, title text);
+             insert into session_v2 values ('ses_t3', null, 'Плееры с HDRezka API');
+             insert into session_v2 values ('ses_sub', 'ses_t3', 'Помощник');
+             insert into session_v2 values ('ses_alone', null, 'Отдельный чат');"
+        ).unwrap();
+        drop(oc_db);
+
+        let base_env = |session: &str| {
+            Env::from([
+                ("HOME".into(), root.display().to_string()),
+                ("CONVEYOR_OPENCODE_STATE".into(), oc_db_path.display().to_string()),
+                ("OPENCODE".into(), "1".into()),
+                ("OPENCODE_SESSION_ID".into(), session.into()),
+                ("__CFBundleIdentifier".into(), "ai.opencode.desktop".into()),
+            ])
+        };
+
+        let direct = base_env("ses_t3");
+        assert_eq!(t3_target(&direct), Some(("f99b99dc-b8be-418a-aec7-27790a1056fe".into(), false)));
+        assert_eq!(agent(&direct), "T3 Code");
+        assert_eq!(provider(&direct), "OpenCode");
+        assert_eq!(chat_title(&direct), "Плееры с HDRezka API");
+        assert_eq!(app_bundle(&direct), "");
+
+        let helper = base_env("ses_sub");
+        assert_eq!(t3_target(&helper), Some(("f99b99dc-b8be-418a-aec7-27790a1056fe".into(), true)));
+        assert_eq!(agent(&helper), "T3 Code");
+        assert_eq!(provider(&helper), "OpenCode");
+        assert_eq!(app_bundle(&helper), "");
+
+        let mut explicit_empty = direct.clone();
+        explicit_empty.insert("T3CODE_THREAD_ID".into(), String::new());
+        assert_eq!(t3_target(&explicit_empty), None);
+        assert_eq!(agent(&explicit_empty), "OpenCode");
+
+        let standalone = base_env("ses_alone");
+        assert_eq!(t3_target(&standalone), None);
+        assert_eq!(agent(&standalone), "OpenCode");
+        assert_eq!(provider(&standalone), "");
+        assert_eq!(app_bundle(&standalone), "ai.opencode.desktop");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

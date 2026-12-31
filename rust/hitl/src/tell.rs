@@ -14,7 +14,7 @@
 //! is handed in, no such record is written, and one that is there is left alone.
 #![allow(dead_code)]
 
-use crate::common::{self, Env, now, read_json, text_of, truthy, write_json};
+use crate::common::{self, Env, now, read_json, t3_thread_id, text_of, truthy, write_json};
 use crate::{claude, codex, opencode, window};
 use serde_json::{Map, Value, json};
 use std::io::{Read, Write};
@@ -502,7 +502,10 @@ pub fn addressee(environment: &Env) -> Option<Value> {
         return None;
     }
     if let Some(thread) = environment.get("T3CODE_THREAD_ID") {
-        return t3_addressee(thread, environment);
+        return t3_addressee(thread, false, environment);
+    }
+    if let Some((thread, helper)) = common::t3_target(environment) {
+        return t3_addressee(&thread, helper, environment);
     }
     if common::agent(environment) != "Codex" {
         return None;
@@ -550,28 +553,31 @@ pub fn addressee(environment: &Env) -> Option<Value> {
     Some(json!({"agent": "Codex", "thread": thread, "asker": asker, "helper": helper, "program": program}))
 }
 
-/// T3 IDs can be UUIDs or have a prefix such as `mcp:`. They are CLI operands, never paths or options.
-fn t3_thread_id(thread: &str) -> bool {
-    // T3 encodes the command's separators in delegated IDs. Keep the literal %3A for both transports.
-    if let Some(task) = thread.strip_prefix("thread:delegated-task:").filter(|task| task.contains('%')) {
-        return task.split("%3A").all(common::plain_id);
-    }
-    thread.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && thread.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
-}
-
 /// T3 supplies its own thread ID even when a provider exposes a different session ID.
-fn t3_addressee(thread: &str, environment: &Env) -> Option<Value> {
+fn t3_addressee(thread: &str, helper: bool, environment: &Env) -> Option<Value> {
     if !t3_thread_id(thread) {
         return None;
     }
+    let home = environment.get("HOME").filter(|home| !home.is_empty()).map(PathBuf::from).unwrap_or_else(home_dir);
+    let t3_home = environment.get("T3CODE_HOME").filter(|base| !base.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".t3"));
     let program = which_in("t3", environment.get("PATH"))
         .or_else(|| {
-            let path = home_dir().join(".local/bin/t3");
+            environment.get("T3CODE_CLI_PATH").filter(|path| !path.is_empty() && Path::new(path).is_file()).cloned()
+        })
+        .or_else(|| {
+            let path = home.join(".local/bin/t3");
+            path.is_file().then(|| path.display().to_string())
+        })
+        .or_else(|| {
+            let path = t3_home.join("bin/t3");
             path.is_file().then(|| path.display().to_string())
         })?;
     let base = environment.get("T3CODE_HOME").filter(|base| !base.is_empty());
-    Some(json!({"agent": "T3 Code", "thread": thread, "program": program, "t3Base": base}))
+    let mut who = json!({"agent": "T3 Code", "thread": thread, "program": program, "t3Base": base});
+    if helper {
+        who["helper"] = json!(true);
+    }
+    Some(who)
 }
 
 /// What sqlite said, as Python's `str(sqlite3.Error)` says it.
@@ -668,7 +674,7 @@ pub fn alive(record: &Value) -> bool {
 /// Whether a call comes from the chat a verdict is for, or from the helper that queued the check.
 pub fn is_asker(record: &Value, environment: &Env) -> bool {
     if field_or_empty(record, "agent") == "T3 Code" {
-        return environment.get("T3CODE_THREAD_ID").is_some_and(|id| match record.get("thread") {
+        return common::t3_thread(environment).is_some_and(|id| match record.get("thread") {
             Some(thread) => thread == id.as_str(),
             // Without a messenger, remember_with stores the owner in asked.
             None => common::list_of(record, "asked").iter().any(|asked| asked == id.as_str()),
@@ -1193,6 +1199,9 @@ fn settle(path: &Path, record: &Value, text: &str, start: u64, error: &Why) -> i
 pub fn chat_ids(environment: &Env) -> Vec<String> {
     if let Some(thread) = environment.get("T3CODE_THREAD_ID") {
         return t3_thread_id(thread).then(|| thread.clone()).into_iter().collect();
+    }
+    if let Some(thread) = common::t3_thread(environment) {
+        return t3_thread_id(&thread).then_some(thread).into_iter().collect();
     }
     CHAT_IDS.iter().filter_map(|name| environment.get(*name)).filter(|value| id_like(value, 4)).cloned().collect()
 }

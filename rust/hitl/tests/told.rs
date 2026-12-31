@@ -343,3 +343,79 @@ fn plan_result_and_explanation_do_not_gain_each_others_permissions() {
     lacks(&explanation, "Разрешён");
     lacks(&explanation, "План принят");
 }
+
+#[test]
+fn an_opencode_check_in_t3_delivers_to_the_t3_thread_instead_of_opencode_daemon() {
+    let mut world = World::new("opencode-in-t3");
+    let thread = "f99b99dc-b8be-418a-aec7-27790a1056fe";
+    let t3_db_path = world.root.join("user/.t3/userdata/statev2.sqlite");
+    std::fs::create_dir_all(t3_db_path.parent().unwrap()).unwrap();
+    let t3_db = rusqlite::Connection::open(&t3_db_path).unwrap();
+    t3_db.execute_batch(
+        "create table orchestration_v2_projection_threads (
+             thread_id text primary key, title text, default_provider text,
+             active_provider_thread_id text, archived_at text, deleted_at text
+         );
+         create table orchestration_v2_projection_provider_threads (
+             provider_thread_id text primary key, thread_id text, driver text,
+             updated_at text, payload_json text
+         );
+         insert into orchestration_v2_projection_threads values (
+             'f99b99dc-b8be-418a-aec7-27790a1056fe', 'Плееры с HDRezka API', 'opencode',
+             'provider-thread:lead', null, null
+         );
+         insert into orchestration_v2_projection_provider_threads values (
+             'provider-thread:lead', 'f99b99dc-b8be-418a-aec7-27790a1056fe', 'opencode',
+             '2026-12-31T12:49:12Z', '{\"nativeThreadRef\":{\"driver\":\"opencode\",\"nativeId\":\"ses_t3_lead\"}}'
+         );"
+    ).unwrap();
+    drop(t3_db);
+
+    let oc_db_path = world.root.join("no-opencode.db");
+    let oc_db = rusqlite::Connection::open(&oc_db_path).unwrap();
+    oc_db.execute_batch(
+        "create table session_v2 (id text primary key, parent_id text, title text);
+         insert into session_v2 values ('ses_t3_lead', null, 'Плееры с HDRezka API');
+         insert into session_v2 values ('ses_t3_sub', 'ses_t3_lead', 'Помощник');
+         insert into session_v2 values ('ses_other', null, 'Чужой чат');"
+    ).unwrap();
+    drop(oc_db);
+
+    world.program("user/.t3/bin/t3", "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/args\"\ncat > \"$HOME/message\"\n");
+    let fake_oc = world.program("bin/opencode", "#!/bin/sh\ntouch \"$HOME/opencode-called\"\nexit 1\n");
+    world.unset("CONVEYOR_CHAT");
+    world.unset("T3CODE_THREAD_ID");
+    world.unset("T3CODE_HOME");
+    world.set("OPENCODE", "1");
+    world.set("OPENCODE_SESSION_ID", "ses_t3_sub");
+    world.set("CONVEYOR_OPENCODE", fake_oc.display().to_string());
+
+    let done = world.check(&["--kind", "explain", "--title", "Проверка OpenCode T3", "--check", "1. Пункт"]);
+    let id = done.id();
+    assert_eq!(done.code, 75, "{}", done.err);
+    contains(&done.err, "в этот чат T3 Code");
+    let ticket = world.ticket(&id);
+    assert_eq!(ticket["agent"], "T3 Code");
+    assert_eq!(ticket["provider"], "OpenCode");
+    assert_eq!(ticket["chat"], "Плееры с HDRezka API");
+    assert_eq!(ticket["chatIds"], json!([thread]));
+
+    world.finish(&id, &[Some("ok")]);
+    assert_eq!(world.messenger(&id), 0);
+    assert_eq!(std::fs::read_to_string(world.root.join("user/args")).unwrap(), format!("thread\nsend\n--json\n{thread}\n-\n"));
+    let delivered = std::fs::read_to_string(world.root.join("user/message")).unwrap();
+    contains(&delivered, "Проверка OpenCode T3");
+    contains(&delivered, "проверка помощника этого чата");
+    assert!(!world.root.join("user/opencode-called").exists());
+
+    world.set("OPENCODE_SESSION_ID", "ses_t3_lead");
+    let own_done = world.check(&["--kind", "explain", "--title", "Владение T3 OpenCode", "--check", "1. Пункт"]);
+    let own_id = own_done.id();
+    assert_eq!(own_done.code, 75, "{}", own_done.err);
+    let foreign = world.run_with(&["drop", &own_id], &[("OPENCODE_SESSION_ID", Some("ses_other"))]);
+    assert_ne!(foreign.code, 0);
+    assert!(world.ticket_file(&own_id).exists());
+    let dropped = world.run(&["drop", &own_id]);
+    assert_eq!(dropped.code, 0, "{}", dropped.err);
+    assert!(!world.ticket_file(&own_id).exists());
+}
