@@ -7,7 +7,7 @@ use hitl::common::{self, Env};
 /// The address of the chat this environment is of, "" for a chat that has none.
 fn link(environment: &Env) -> String {
     // T3 Code's provider session is a different chat. Desktop has no external thread link.
-    if environment.contains_key("T3CODE_THREAD_ID") {
+    if environment.contains_key("T3CODE_THREAD_ID") || common::t3_thread(environment).is_some() {
         return String::new();
     }
     if let Some(thread) = environment.get("CODEX_THREAD_ID").filter(|thread| common::plain_id(thread)) {
@@ -100,5 +100,46 @@ mod tests {
         environment.insert("T3CODE_THREAD_ID".into(), "t3-thread".into());
         assert_eq!(link(&environment), "");
         assert!(dispatch(&["send".into(), "Codex".into(), "native-thread".into(), "message".into()]).is_none());
+
+        let root = std::env::temp_dir().join(format!("hitl-check-chat-t3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".t3/userdata")).unwrap();
+        let db_path = root.join(".t3/userdata/statev2.sqlite");
+        let sql = "create table orchestration_v2_projection_threads (
+                 thread_id text primary key, title text, default_provider text,
+                 active_provider_thread_id text, archived_at text, deleted_at text
+             );
+             create table orchestration_v2_projection_provider_threads (
+                 provider_thread_id text primary key, thread_id text, driver text,
+                 updated_at text, payload_json text
+             );
+             insert into orchestration_v2_projection_threads values (
+                 't3-oc-thread', 'Плееры', 'opencode', 'pt-1', null, null
+             );
+             insert into orchestration_v2_projection_provider_threads values (
+                 'pt-1', 't3-oc-thread', 'opencode', '2026-12-31T12:00:00Z',
+                 '{\"nativeThreadRef\":{\"driver\":\"opencode\",\"nativeId\":\"ses_t3\"}}'
+             );";
+        let status = std::process::Command::new("/usr/bin/sqlite3")
+            .arg(&db_path)
+            .arg(sql)
+            .status()
+            .expect("sqlite3 runs");
+        assert!(status.success());
+
+        let oc_t3 = Env::from([
+            ("HOME".into(), root.display().to_string()),
+            ("OPENCODE".into(), "1".into()),
+            ("OPENCODE_SESSION_ID".into(), "ses_t3".into()),
+        ]);
+        assert_eq!(link(&oc_t3), "");
+
+        let oc_alone = Env::from([
+            ("HOME".into(), root.display().to_string()),
+            ("OPENCODE".into(), "1".into()),
+            ("OPENCODE_SESSION_ID".into(), "ses_alone".into()),
+        ]);
+        assert_eq!(link(&oc_alone), "conveyor-chat://OpenCode/ses_alone");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

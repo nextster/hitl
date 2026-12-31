@@ -117,7 +117,7 @@ pub fn find(target: Option<&str>, own_tag: &str) -> Option<String> {
 /// A check of the window by its number or its chat; the caller's own newest when none is named (check.own).
 pub fn own(target: Option<&str>) -> Option<String> {
     if target.is_none_or(str::is_empty) {
-        if let Some(thread) = common::var("T3CODE_THREAD_ID").filter(|id| !id.is_empty()) {
+        if let Some(thread) = common::t3_thread(&common::env()) {
             if let Some(ticket) = window::queued().into_iter().rev().find(|ticket| from_t3_thread(ticket, &thread)) {
                 return Some(common::text_of(&ticket, "id").to_string());
             }
@@ -452,7 +452,7 @@ pub fn drop_command(arguments: &[String]) -> i32 {
 /// (checks.drop, the window's side).
 fn drop_target(target: Option<&str>, force: bool) -> i32 {
     if let Some(ticket) = in_window(target, true) {
-        let foreign = if let Some(thread) = common::var("T3CODE_THREAD_ID").filter(|id| !id.is_empty()) {
+        let foreign = if let Some(thread) = common::t3_thread(&common::env()) {
             !from_t3_thread(&ticket, &thread)
         } else {
             let asker = common::chat_title(&common::env());
